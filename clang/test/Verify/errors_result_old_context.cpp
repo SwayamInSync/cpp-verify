@@ -108,6 +108,8 @@ int f_ghost_local_class(int x)
       static int g(int y)
         cppverify::pre(cppverify::old(y) > 0) // expected-error {{'cppverify::old' can only be used in postconditions, loop invariants, and the checks and ghost code of a function body}}
       { return y; }
+      static int h(int y)
+      { return cppverify::old(y); } // expected-error {{'cppverify::old' can only be used in postconditions, loop invariants, and the checks and ghost code of a function body}}
     };
   }
   return x;
