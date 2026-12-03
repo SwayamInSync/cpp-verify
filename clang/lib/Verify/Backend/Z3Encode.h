@@ -48,6 +48,9 @@ class Z3Encoder {
   /// Bit-vector names of integer terms by term, width, and signedness.
   std::map<std::tuple<unsigned, unsigned, bool>, z3::expr> BitShadows;
   std::vector<z3::expr> BitDefinitions;
+  /// The quantifier variables in scope whose range starts at a non-negative
+  /// constant, by term.
+  std::set<unsigned> NaturalBinders;
   bool DefineBitShadows = false;
   /// Bit-level operations on non-constant operands are uninterpreted integer
   /// functions with facts every such operation satisfies, so a proof holds
