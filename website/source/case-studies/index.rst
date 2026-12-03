@@ -10,4 +10,5 @@ Measured verification artifacts built from real systems algorithms.
    utf8-validation
    binary-search
    ring-buffer
+   bitset
 
