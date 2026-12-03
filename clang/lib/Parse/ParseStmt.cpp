@@ -2628,6 +2628,8 @@ StmtResult Parser::ParsePragmaLoopHint(StmtVector &Stmts,
 Decl *Parser::ParseFunctionStatementBody(Decl *Decl, ParseScope &BodyScope) {
   assert(Tok.is(tok::l_brace));
   SourceLocation LBraceLoc = Tok.getLocation();
+  // The body of a function declared inside ghost code is its own.
+  llvm::SaveAndRestore<bool> GhostRAII(InBodyGhostCode, false);
 
   PrettyDeclStackTraceEntry CrashInfo(Actions.Context, Decl, LBraceLoc,
                                       "parsing function body");
