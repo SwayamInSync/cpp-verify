@@ -13,6 +13,31 @@ next release with ``-dev``.
 
 The data formats keep versions of their own, listed with each release.
 
+0.3.0
+-----
+
+In development. Each entry says what 0.2.0 did and what happens now.
+
+Proofs that were out of reach
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Bit operations on the words of a buffer.** A function that read words from
+memory and combined them with ``&``, ``|``, ``^``, or a shift by a variable
+was ``Unresolved [solver.timeout]`` as soon as a loop invariant or a
+postcondition mentioned the result: the query was given to the solver on
+bit-vectors, where it could not relate an index to an address, and on
+integers the bits of a word under a quantifier stalled it. A query with such
+an operation is now first tried with the operation as a function known by a
+few true facts (equal operands give equal results, the result is a value of
+its type, a conjunction of unsigned values is at most each of them). That
+proves a loop that unites two bitsets word by word in a second, and it can
+only add proofs: what it does not prove is decided as before, and
+counterexamples come from the exact encoding. A fact about single bits is
+stated as a lemma over plain values. The attempt takes up to a quarter of
+``--timeout`` in addition to the query's own time, and
+``--int-encoding=bitvector`` skips it. See :doc:`language/integers` and
+:doc:`book/part-ii/ch14-pointers-frames-modifies`.
+
 0.2.0
 -----
 
