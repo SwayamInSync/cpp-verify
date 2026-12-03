@@ -700,7 +700,9 @@ VerifyResult VerifyBackend::verifyDirect(const ObligationModule &Module) {
       if ((Item.Id == Result.ObligationId ||
            Item.StableId == Result.ObligationId) &&
           !Item.Note.empty()) {
-        Result.Message += "; " + Item.Note;
+        // A backend made of others has their result, note included.
+        if (!llvm::StringRef(Result.Message).ends_with(Item.Note))
+          Result.Message += "; " + Item.Note;
         break;
       }
   if (Result.Status == VerifyStatus::BoundedSafe)
