@@ -100,6 +100,8 @@ class SMTLibEncoder {
     std::optional<llvm::APInt> Lo;
     std::optional<llvm::APInt> HiLiteral;
     std::optional<LogicSort> HiSort;
+    /// The range starts at a non-negative constant.
+    bool Natural = false;
   };
   std::vector<BinderBounds> Bounds;
   std::map<std::string, std::string> Substitutions;
@@ -847,10 +849,27 @@ class SMTLibEncoder {
       if (integerMode() && Expr->Sort.Kind == LogicSortKind::BitVector)
         return integerArithmetic(Expr, Left, Right);
       if (Expr->Sort.Kind != LogicSortKind::BitVector) {
+        // A quantifier's variable from a non-negative bound, over a positive
+        // constant: the solver's own quotient and remainder, which a trigger
+        // can name; the case split on signs cannot be in one.
+        const bool Natural = [&] {
+          const LogicExpr *Dividend = Expr->Children[0].get();
+          std::optional<llvm::APInt> Divisor =
+              integerLiteral(Expr->Children[1].get());
+          if (Dividend->K != LogicExpr::Var || !Divisor ||
+              !Divisor->isStrictlyPositive())
+            return false;
+          for (auto It = Bounds.rbegin(); It != Bounds.rend(); ++It)
+            if (It->Binder == Dividend->Name)
+              return It->Natural;
+          return false;
+        }();
         if (Expr->K == LogicExpr::Div)
-          return mathDivision(Left, Right);
+          return Natural ? "(div " + Left + " " + Right + ")"
+                         : mathDivision(Left, Right);
         if (Expr->K == LogicExpr::Rem)
-          return mathRemainder(Left, Right);
+          return Natural ? "(mod " + Left + " " + Right + ")"
+                         : mathRemainder(Left, Right);
       }
       const bool Signed = Expr->Sort.Signedness == LogicSignedness::Signed;
       const char *Op = nullptr;
@@ -957,7 +976,13 @@ class SMTLibEncoder {
             ("q" + std::to_string(BoundScopes.size()) + "_").c_str(),
             Expr->Binder);
         BoundScopes.push_back({{Expr->Binder, Binder}});
+        // Without a range, nothing is known of the variable, whatever one
+        // of the same name around it has.
+        BinderBounds Unknown;
+        Unknown.Binder = Expr->Binder;
+        Bounds.push_back(std::move(Unknown));
         const std::string Body = withPattern(Expr, Child(0));
+        Bounds.pop_back();
         BoundScopes.pop_back();
         return std::string(Expr->K == LogicExpr::Forall ? "(forall"
                                                         : "(exists") +
@@ -972,7 +997,14 @@ class SMTLibEncoder {
       BinderBounds Known;
       Known.Binder = Expr->Binder;
       Known.Lo = integerLiteral(Expr->Children[0].get());
-      Known.HiLiteral = integerLiteral(Expr->Children[1].get());
+      if (const LogicExpr *Lo = Expr->Children[0].get();
+          Lo->K == LogicExpr::BvToInt && Lo->Children.size() == 1 &&
+          Lo->Children[0]->K == LogicExpr::IntLit)
+        if (std::optional<llvm::APInt> Bits =
+                machineConstant(Lo->Children[0].get()))
+          Known.Natural =
+              !isSignedSort(Lo->Children[0]->Sort) || Bits->isNonNegative();
+      Known.Natural |= Known.Lo && Known.Lo->isNonNegative();
       if (Expr->Children[1]->K == LogicExpr::BvToInt &&
           Expr->Children[1]->Children.size() == 1)
         Known.HiSort = Expr->Children[1]->Children[0]->Sort;
