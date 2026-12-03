@@ -173,9 +173,10 @@ the term that instantiates it, and ``cppverify::choose`` picks a witness:
    {
    }
 
-The condition of a ``cppverify::choose`` may call a ``constexpr`` function. It is evaluated
-at every candidate, as the body of a quantifier is, so the call's C++
-definedness (here, the shift amount) is checked for the whole range. A lemma
+The condition of a ``cppverify::choose`` is evaluated at every candidate, as the body
+of a quantifier is, so its C++ definedness is checked for the whole range,
+in the condition itself and in a ``constexpr`` function it calls (here, the
+shift amount). A lemma
 that states the matching ``cppverify::exists`` makes the choice a witness:
 
 .. code-block:: cpp

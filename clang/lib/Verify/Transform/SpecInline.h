@@ -130,6 +130,11 @@ void collectSpecCalls(const VExpr *E, std::vector<const VSpecCallExpr *> &Out);
 void collectSpecCallsInFunction(const VFunction &Fn,
                                 std::vector<const VSpecCallExpr *> &Out);
 
+/// The `exists` of a lifted choose's axiom, `!exists(k, P) || P(result)`, at
+/// the arguments of \p Call; null if the axiom has another shape.
+std::unique_ptr<VExpr> choiceWitness(const VFunction &Choice,
+                                     const VSpecCallExpr &Call);
+
 std::unique_ptr<VExpr>
 substParamsInExpr(const VExpr *E,
                   const std::map<std::string, std::unique_ptr<VExpr>> &Map);
