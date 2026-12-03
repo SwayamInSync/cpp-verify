@@ -681,28 +681,28 @@ VerifyResult VerifyBackend::verifyDirect(const ObligationModule &Module) {
     Result.Model.clear();
     Result.Trace.clear();
   }
-  // Nor does a solver that gave up on it: the construct is what stands in
-  // the way, and its note says which.
-  if (Result.Status == VerifyStatus::Unresolved && Result.ObligationType &&
-      *Result.ObligationType == ObligationKind::Unsupported &&
-      (Result.Reason == VerifyReason::SolverTimeout ||
-       Result.Reason == VerifyReason::SolverResourceLimit ||
-       Result.Reason == VerifyReason::SolverUnknown)) {
-    Result.Reason = VerifyReason::UnsupportedConstruct;
-    Result.Message = "the verifier cannot model a construct here, and did "
-                     "not show that it is never reached";
-    for (const Obligation &Item : Module.Obligations)
-      if ((Item.Id == Result.ObligationId ||
-           Item.StableId == Result.ObligationId) &&
-          !Item.Note.empty())
-        Result.Message += ": " + Item.Note;
-  }
   if (Result.Status == VerifyStatus::Failed &&
       Result.Reason == VerifyReason::None)
     Result.Reason = VerifyReason::Counterexample;
   if (Result.Status == VerifyStatus::Unresolved &&
       Result.Reason == VerifyReason::None)
     Result.Reason = VerifyReason::SolverUnknown;
+  // A solver that gave up keeps its reason, which a larger limit may
+  // change; what the obligation stands for, where it has a note, is said
+  // with it, as it is when the obligation fails.
+  if (Result.Status == VerifyStatus::Unresolved &&
+      (Result.Reason == VerifyReason::SolverTimeout ||
+       Result.Reason == VerifyReason::SolverResourceLimit ||
+       Result.Reason == VerifyReason::SolverMemoryLimit ||
+       Result.Reason == VerifyReason::SolverUnknown) &&
+      !Result.ObligationId.empty())
+    for (const Obligation &Item : Module.Obligations)
+      if ((Item.Id == Result.ObligationId ||
+           Item.StableId == Result.ObligationId) &&
+          !Item.Note.empty()) {
+        Result.Message += "; " + Item.Note;
+        break;
+      }
   if (Result.Status == VerifyStatus::BoundedSafe)
     Result.Reason = VerifyReason::IncompleteBound;
   return Result;
