@@ -430,6 +430,8 @@ void Parser::ParseFunctionContractClauseList(FunctionContractClauses &Clauses) {
   const bool IsProofFn = I.IsProof;
   llvm::SaveAndRestore<unsigned> ContextRAII(CppVerifyContextDepth,
                                              CppVerifyContextDepth + 1);
+  // The clauses of a function declared inside ghost code are its own.
+  llvm::SaveAndRestore<bool> GhostRAII(InBodyGhostCode, false);
   // ACSL behaviors: pre and post clauses after behavior(name, assumes)
   // belong to it; complete_behaviors and disjoint_behaviors relate the
   // assumptions of all, or of the named, behaviors.
@@ -1018,6 +1020,7 @@ StmtResult Parser::ParseCalcStatement() {
     return StmtError();
   llvm::SaveAndRestore<unsigned> ContextRAII(CppVerifyContextDepth,
                                              CppVerifyContextDepth + 1);
+  llvm::SaveAndRestore<bool> GhostRAII(InBodyGhostCode, true);
   auto term = [&]() -> Expr * {
     ExprResult E = finishCppVerifyExpression(ParseExpression());
     if (E.isInvalid() || ExpectAndConsume(tok::semi)) {

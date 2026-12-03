@@ -771,8 +771,8 @@ for a contract:
   pointer or reference to one addresses the caller's object);
 - allocation and deallocation, and a pointer to dynamic storage as the
   result;
-- a use of ``cppverify::old`` in its body, in a loop invariant or a check,
-  whose entry would be the caller's;
+- a use of ``cppverify::old`` anywhere in its body, whose entry would be the
+  caller's;
 - more than 2000 statements of helpers' bodies inlined into one function;
 - a body the verifier does not support, whose message the call repeats.
 
