@@ -2404,6 +2404,18 @@ collectSafetyImpl(const VExpr *E, const FunctionMap *FnMap,
     return;
   case VExpr::SpecCall: {
     const auto *C = static_cast<const VSpecCallExpr *>(E);
+    // A choice evaluates its condition at every candidate, as the
+    // quantifier of its axiom does: the condition is checked as that
+    // quantifier's body is, at what the choice is applied to. The arguments
+    // are parts of the condition and are checked where they stand in it.
+    if (FnMap)
+      if (auto Choice = FnMap->find(C->CalleeIdentity);
+          Choice != FnMap->end() && Choice->second->IsChoice)
+        if (std::unique_ptr<VExpr> Condition =
+                choiceWitness(*Choice->second, *C)) {
+          Collect(Condition.get(), Out);
+          return;
+        }
     for (const auto &Arg : C->Args)
       Collect(Arg.get(), Out);
     if (!FnMap)
@@ -2411,32 +2423,6 @@ collectSafetyImpl(const VExpr *E, const FunctionMap *FnMap,
     auto It = FnMap->find(C->CalleeIdentity);
     if (It == FnMap->end() || !It->second->RequiresCallDefinedness)
       return;
-    // A choice evaluates its condition at every candidate, as the
-    // quantifier of its axiom does: the condition is checked as that
-    // quantifier's body is, at the values the choice is applied to.
-    if (It->second->IsChoice) {
-      const VFunction &Choice = *It->second;
-      const VExpr *Witnessed = nullptr;
-      if (Choice.Postconditions.size() == 1 &&
-          Choice.Postconditions[0]->K == VExpr::BinOp) {
-        const auto *Axiom =
-            static_cast<const VBinOpExpr *>(Choice.Postconditions[0].get());
-        if (Axiom->Op == VBinOp::Or && Axiom->Lhs->K == VExpr::UnaryOp) {
-          const auto *None =
-              static_cast<const VUnaryOpExpr *>(Axiom->Lhs.get());
-          if (None->Op == VUnaryOp::Not && None->Operand->K == VExpr::Exists)
-            Witnessed = None->Operand.get();
-        }
-      }
-      if (Witnessed && C->Args.size() == Choice.Params.size()) {
-        std::map<std::string, std::unique_ptr<VExpr>> Applied;
-        for (size_t I = 0; I != C->Args.size(); ++I)
-          Applied[Choice.Params[I].first] = cloneVExpr(C->Args[I].get());
-        auto Condition = substParamsInExpr(Witnessed, Applied);
-        Collect(Condition.get(), Out);
-        return;
-      }
-    }
     if (It->second->NeedsDecreasesCheck) {
       addSafety(Out, ProofObligationKind::Unsupported, nullptr, C->Loc,
                 "the C++ definedness of a call of the recursive constexpr "
