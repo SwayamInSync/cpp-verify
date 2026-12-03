@@ -173,6 +173,35 @@ the term that instantiates it, and ``cppverify::choose`` picks a witness:
    {
    }
 
+The condition of a ``cppverify::choose`` may call a ``constexpr`` function. It is evaluated
+at every candidate, as the body of a quantifier is, so the call's C++
+definedness (here, the shift amount) is checked for the whole range. A lemma
+that states the matching ``cppverify::exists`` makes the choice a witness:
+
+.. code-block:: cpp
+
+   constexpr bool test_bit(unsigned long long w, int b) { return ((w >> b) & 1ULL) != 0; }
+
+   cv::proof void nonzero_has_bit(unsigned long long a)
+     cv::pre(a != 0)
+     cv::post(cv::exists(c, 0, 64, test_bit(a, c)))
+   {
+   }
+
+   int pick(unsigned long long a)
+     cv::pre(a != 0)
+   {
+     cv::ghost { nonzero_has_bit(a); }
+     cv::ghost int c = cv::choose(c0, 0, 64, test_bit(a, c0));
+     cv::check(0 <= c && c < 64 && test_bit(a, c));
+     return 0;
+   }
+
+.. code-block:: text
+
+   Verified: nonzero_has_bit [backend=z3]
+   Verified: pick [backend=z3]
+
 The collections of ``<cppverify.h>`` are values of mathematical integers:
 
 .. code-block:: cpp
