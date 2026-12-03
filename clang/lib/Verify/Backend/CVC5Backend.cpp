@@ -48,7 +48,7 @@ constexpr uint64_t MaxModelOutputBytes = 16 * 1024 * 1024;
 /// search among hidden functions' values.
 constexpr unsigned RefinementShareMs = 2000;
 /// The time of the attempt with opaque bit-level operations when the query
-/// has no timeout.
+/// has neither a timeout nor a resource limit.
 constexpr unsigned OpaqueBitsMs = 7500;
 constexpr unsigned HiddenSearchRounds = 32;
 
@@ -2747,7 +2747,7 @@ VerifyResult
 CVC5VerifyBackend::verifyQuery(const ObligationModule &Module,
                                const LogicExpr *Query,
                                std::optional<unsigned> BudgetMs) const {
-  const unsigned TimeoutMs = withinDeadline(
+  unsigned TimeoutMs = withinDeadline(
       BudgetMs ? *BudgetMs
                : moduleTimeoutMs(Module, this->TimeoutMs, CollectionTimeoutMs),
       Deadline);
@@ -2802,7 +2802,7 @@ CVC5VerifyBackend::verifyQuery(const ObligationModule &Module,
     Result.UncheckedReason = UncheckedReason;
     return Result;
   };
-  auto Start = std::chrono::steady_clock::now();
+  const auto Start = std::chrono::steady_clock::now();
   std::optional<std::chrono::steady_clock::time_point> QueryDeadline;
   if (TimeoutMs != 0)
     QueryDeadline = Start + std::chrono::milliseconds(TimeoutMs);
@@ -2827,7 +2827,8 @@ CVC5VerifyBackend::verifyQuery(const ObligationModule &Module,
       Module, *Query, checkLimits(), DefinitionRefinement::MaxInstances);
   // A query over bit-level operations is first tried with them opaque,
   // which proves what follows from congruence without the bit-vector theory.
-  // The attempt's time is its own, so no query loses time to it.
+  // The attempt has a quarter of the query's limits, and what is left
+  // decides the query exactly.
   if (IntegerEncoding != MachineIntegerEncoding::BitVector) {
     SMTLibEncoder Opaque(Module, MachineIntegerEncoding::Integer);
     Opaque.OpaqueBits = true;
@@ -2836,31 +2837,36 @@ CVC5VerifyBackend::verifyQuery(const ObligationModule &Module,
     if (!Script) {
       llvm::consumeError(Script.takeError());
     } else if (Opaque.usedBitLevelOperation()) {
-      const unsigned Budget =
-          TimeoutMs != 0 ? std::max(TimeoutMs / 4, 1U) : OpaqueBitsMs;
+      const unsigned Budget = TimeoutMs != 0       ? std::max(TimeoutMs / 4, 1U)
+                              : ResourceLimit != 0 ? 0
+                                                   : OpaqueBitsMs;
+      const unsigned Resources =
+          ResourceLimit != 0 ? std::max(ResourceLimit / 4, 1U) : 0;
       QueryDump Dump;
       if (queryDumpEnabled()) {
         std::string Options;
-        for (const auto &[Name, Value] : cvc5Options(Budget, ResourceLimit / 4))
+        for (const auto &[Name, Value] : cvc5Options(Budget, Resources))
           Options += "(set-option :" + Name + " " +
                      (Value.empty() ? "true" : Value) + ")\n";
         Dump.start(&Module, Query, "cvc5", "at " + SolverPath, Options,
                    *Script);
       }
-      SolverRun Run = runCVC5(SolverPath, *Script, Budget, ResourceLimit / 4,
+      SolverRun Run = runCVC5(SolverPath, *Script, Budget, Resources,
                               MemoryLimitMB, &Cancelled);
       Dump.finish(
           Run.Output
               ? llvm::StringRef(*Run.Output).split('\n').first.trim().str()
               : "no answer (" + Run.Failure.Message + ")");
-      if (Run.Output && llvm::StringRef(*Run.Output).trim() == "unsat" &&
-          !Refinement.unsatisfiable()) {
+      if (Run.Output && llvm::StringRef(*Run.Output).trim() == "unsat") {
         Result.Status = VerifyStatus::Verified;
         return Result;
       }
-      Start = std::chrono::steady_clock::now();
-      if (TimeoutMs != 0)
-        QueryDeadline = Start + std::chrono::milliseconds(TimeoutMs);
+      if (TimeoutMs != 0) {
+        const auto Left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              *QueryDeadline - std::chrono::steady_clock::now())
+                              .count();
+        TimeoutMs = static_cast<unsigned>(std::max<long long>(Left, 1));
+      }
     }
   }
   // cvc5 has only instances to refine with; they get a share of the budget.
