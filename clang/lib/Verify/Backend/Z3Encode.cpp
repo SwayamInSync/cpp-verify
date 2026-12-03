@@ -427,6 +427,14 @@ z3::expr Z3Encoder::reduce(z3::expr Value, const LogicSort &Sort) {
                  z3::mod(Value + Half, Modulus) - Half);
 }
 
+/// A numeral of at most 36 digits, as a signed 130-bit value.
+static std::optional<llvm::APInt> wideNumeral(const z3::expr &Value) {
+  std::string Digits;
+  if (!Value.is_numeral(Digits) || Digits.empty() || Digits.size() > 36)
+    return std::nullopt;
+  return llvm::APInt(130, Digits, 10);
+}
+
 z3::expr Z3Encoder::cellValue(const z3::expr &Cell, const LogicSort &Sort) {
   std::string Numeral;
   if (Cell.is_numeral(Numeral) || !CellFunctions)
@@ -845,6 +853,14 @@ z3::expr Z3Encoder::arithOp(const VCExpr *E, z3::expr L, z3::expr R) {
   bool IsSigned = E->Sort.Signedness == LogicSignedness::Signed;
   if (E->Sort.Kind == LogicSortKind::Bool && !E->Children.empty())
     IsSigned = E->Children[0]->Sort.Signedness == LogicSignedness::Signed;
+  // A quantifier's variable from a non-negative bound, over a positive
+  // constant: the quotient and remainder are the solver's own, which a
+  // trigger can name; the case split on signs cannot be in one.
+  auto NaturalByConstant = [&] {
+    std::optional<llvm::APInt> Divisor = wideNumeral(R);
+    return Divisor && Divisor->isStrictlyPositive() &&
+           NaturalBinders.count(L.id());
+  };
   auto TruncatingIntDiv = [&] {
     z3::expr Zero = Ctx.int_val(0);
     z3::expr AbsL = z3::ite(L < Zero, -L, L);
@@ -862,10 +878,12 @@ z3::expr Z3Encoder::arithOp(const VCExpr *E, z3::expr L, z3::expr R) {
     return L * R;
   case VCExpr::Div:
     if (L.is_int())
-      return TruncatingIntDiv();
+      return NaturalByConstant() ? L / R : TruncatingIntDiv();
     return !IsSigned ? z3::udiv(L, R) : L / R;
   case VCExpr::Rem:
     if (L.is_int()) {
+      if (NaturalByConstant())
+        return z3::mod(L, R);
       z3::expr Zero = Ctx.int_val(0);
       z3::expr Quotient = TruncatingIntDiv();
       return z3::ite(R == Zero, L, L - Quotient * R);
@@ -1767,6 +1785,23 @@ z3::expr Z3Encoder::encodeVC(const VCExpr *Root) {
       z3::expr Bound = Ctx.int_const(E->Binder.c_str());
       Vars.emplace(E->Binder, std::move(Bound));
     }
+    // The children are encoded before the quantifier, so what its range
+    // says of the variable is noted here. Binder names are unique.
+    const bool Quantifier = E->K == VCExpr::Forall || E->K == VCExpr::Exists;
+    if (Quantifier && E->Children.size() == 3 && E->Children[0]) {
+      const VCExpr *Lo = E->Children[0].get();
+      const bool Literal =
+          Lo->K == VCExpr::IntLit ||
+          (Lo->K == VCExpr::BvToInt && Lo->Children.size() == 1 &&
+           Lo->Children[0] && Lo->Children[0]->K == VCExpr::IntLit);
+      auto It = Vars.find(E->Binder);
+      if (Literal && It != Vars.end() && It->second.is_int() &&
+          !NaturalBinders.count(It->second.id())) {
+        std::optional<llvm::APInt> Start = wideNumeral(encodeVC(Lo).simplify());
+        if (Start && Start->isNonNegative())
+          NaturalBinders.insert(It->second.id());
+      }
+    }
     bool Pending = false;
     for (const auto &C : E->Children) {
       if (C && !Done.count(C.get())) {
@@ -1778,6 +1813,9 @@ z3::expr Z3Encoder::encodeVC(const VCExpr *Root) {
     if (Pending)
       continue;
     Stack.pop_back();
+    if (Quantifier)
+      if (auto It = Vars.find(E->Binder); It != Vars.end())
+        NaturalBinders.erase(It->second.id());
     z3::expr Enc = encodeVCNode(E, Done);
     Done.insert({E, std::move(Enc)});
   }
@@ -2073,6 +2111,7 @@ Z3Encoder::encodeModuleAs(const ObligationModule &Module,
   BinderNames.clear();
   BitShadows.clear();
   BitDefinitions.clear();
+  NaturalBinders.clear();
   OpaqueBitFunctions.clear();
   BitDefinitionsLoaded = false;
   CollectionAxioms.clear();
