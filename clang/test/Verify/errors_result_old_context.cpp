@@ -19,7 +19,7 @@ int f1(int x)
 int f2(int x)
   cppverify::pre(x > 0)
 {
-  return cppverify::old(x); // expected-error {{'cppverify::old' can only be used in postconditions and loop invariants}}
+  return cppverify::old(x); // expected-error {{'cppverify::old' can only be used in postconditions, loop invariants, and the checks and ghost code of a function body}}
 }
 
 // ---------------------------------------------------------------------------
@@ -35,7 +35,7 @@ int f3(int x)
 // 4. old() in precondition
 // ---------------------------------------------------------------------------
 int f4(int x)
-  cppverify::pre(cppverify::old(x) > 0) // expected-error {{'cppverify::old' can only be used in postconditions and loop invariants}}
+  cppverify::pre(cppverify::old(x) > 0) // expected-error {{'cppverify::old' can only be used in postconditions, loop invariants, and the checks and ghost code of a function body}}
 {
   return x;
 }
