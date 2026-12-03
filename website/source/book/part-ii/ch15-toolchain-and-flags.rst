@@ -124,8 +124,10 @@ Other flags
   definedness, enumeration ranges included, stays on (see
   :doc:`ch18-undefined-behavior`)
 - ``cpp-verify --int-encoding={auto,integer,bitvector}`` — how machine
-  integers reach the solver; every choice is exact, so only speed changes
-  (see :doc:`../../language/integers`)
+  integers reach the solver; every choice is exact, so only speed changes.
+  ``auto`` and ``integer`` first try bit operations as functions known by a
+  few true facts, which is what proves a loop over the words of a buffer
+  (see :doc:`../../language/integers` and :doc:`ch14-pointers-frames-modifies`)
 - ``cpp-verify --profile-quantifiers`` — for an unresolved quantified query,
   report how often each quantifier was instantiated (see
   :doc:`ch16-when-verification-fails`)
