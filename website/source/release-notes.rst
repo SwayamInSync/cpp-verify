@@ -53,6 +53,16 @@ out. For a quantifier's variable from a non-negative constant, a quotient
 or remainder by a positive constant is now the solver's own. See
 :doc:`language/integers`.
 
+Diagnostics
+~~~~~~~~~~~
+
+**An unsupported construct the solver gives up on.** Where a function
+reaches a construct the verifier cannot model, the verifier first asks the
+solver whether it is reached at all. When the solver timed out on that
+question, the function was ``Unresolved [solver.timeout]`` without a word
+about the construct. It is now ``Unresolved [construct.unsupported]`` with
+the construct's message, as when the solver answers.
+
 0.2.0
 -----
 
