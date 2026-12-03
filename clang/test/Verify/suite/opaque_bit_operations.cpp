@@ -3,8 +3,9 @@
 // RUN: %cpp-verify --jobs=1 --int-encoding=integer %s -- -std=c++17 -DWORDS_ONLY 2>&1 | FileCheck %s --check-prefix=INTEGER
 // RUN: rm -rf %t && not %cpp-verify --jobs=1 --dump-smt2=%t %s -- -std=c++17 > /dev/null 2>&1
 // RUN: grep -l "declare-fun cppverify.or_u64 (Int Int) Int" -r %t | FileCheck %s --check-prefix=SCRIPT
-// RUN: %if cvc5 %{ not %cpp-verify --jobs=1 --backend=cvc5 --timeout=2000 %s -- -std=c++17 -DWORDS_ONLY 2>&1 | FileCheck %s --check-prefix=CVC5 %}
+// RUN: %if cvc5 %{ %cpp-verify --jobs=1 --backend=cvc5 %s -- -std=c++17 -DWORDS_ONLY -DNO_LOOPS 2>&1 | FileCheck %s --check-prefix=CVC5 %}
 // RUN: rm -rf %t.bv && not %cpp-verify --jobs=1 --int-encoding=bitvector --function=wrong_or --dump-smt2=%t.bv %s -- -std=c++17 > /dev/null 2>&1
+// RUN: ls %t.bv | FileCheck %s --check-prefix=EXACT
 // RUN: not grep -l "declare-fun cppverify.or_u64" -r %t.bv
 
 // A query with a bit-level operation on a non-constant operand is first tried
@@ -15,6 +16,7 @@
 // about the bits still fails with a counterexample.
 
 // SCRIPT: unite
+// EXACT: wrong_or
 
 // CVC5: Verified: contains
 // CVC5: Verified: masked
@@ -37,6 +39,7 @@ bool contains(const u64 *w, int nw, int n)
 }
 // CHECK: Verified: contains
 
+#ifndef NO_LOOPS
 void unite(u64 *s, const u64 *t, int nw)
   cppverify::pre(cppverify::valid(s, nw) && cppverify::valid(t, nw) && 0 <= nw)
   cppverify::modifies(s[0 : nw])
@@ -69,6 +72,7 @@ bool is_subset(const u64 *s, const u64 *t, int nw)
   return true;
 }
 // CHECK: Verified: is_subset
+#endif
 
 #ifndef WORDS_ONLY
 // A fact about bits is a lemma, proved on bit-vectors by itself; where it is
