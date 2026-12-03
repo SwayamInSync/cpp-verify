@@ -34,8 +34,9 @@ proves a loop that unites two bitsets word by word in a second, and it can
 only add proofs: what it does not prove is decided as before, and
 counterexamples come from the exact encoding. A fact about single bits is
 stated as a lemma over plain values. The attempt takes up to a quarter of
-``--timeout`` in addition to the query's own time, and
-``--int-encoding=bitvector`` skips it. See :doc:`language/integers` and
+the query's time, so a query the exact encoding settled only in the last
+quarter of ``--timeout`` needs a longer one. A query on bit-vectors by
+``--int-encoding=bitvector`` is not tried this way. See :doc:`language/integers` and
 :doc:`book/part-ii/ch14-pointers-frames-modifies`.
 
 0.2.0
