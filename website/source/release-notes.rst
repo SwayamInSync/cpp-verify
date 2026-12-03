@@ -53,6 +53,13 @@ out. For a quantifier's variable from a non-negative constant, a quotient
 or remainder by a positive constant is now the solver's own. See
 :doc:`language/integers`.
 
+**A choice over a constexpr condition.** ``cppverify::choose(c, lo, hi,
+f(x, c))`` with a ``constexpr`` function ``f`` whose body has an operation
+C++ leaves undefined for some operands (a shift, a division) was
+``Unresolved [construct.unsupported]``: the verifier could not check the
+call's definedness. The condition is now checked for every candidate of the
+range, as the body of a quantifier is. See :doc:`language/expressions`.
+
 Diagnostics
 ~~~~~~~~~~~
 
