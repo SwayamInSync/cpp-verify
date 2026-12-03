@@ -58,7 +58,9 @@ f(x, c))`` with a ``constexpr`` function ``f`` whose body has an operation
 C++ leaves undefined for some operands (a shift, a division) was
 ``Unresolved [construct.unsupported]``: the verifier could not check the
 call's definedness. The condition is now checked for every candidate of the
-range, as the body of a quantifier is. See :doc:`language/expressions`.
+range, as the body of a quantifier is. An operation written in the condition
+itself, such as ``choose(c, 0, 70, (a >> c) != 0)``, was not checked at all
+and is now checked the same way. See :doc:`language/expressions`.
 
 Diagnostics
 ~~~~~~~~~~~
