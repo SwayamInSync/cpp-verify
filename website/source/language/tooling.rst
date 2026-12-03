@@ -750,7 +750,10 @@ Backends
        BMC: ``auto`` (default; integers reduced modulo ``2^N`` unless a query
        needs the bits of a non-constant operand, then bit-vectors),
        ``integer``, or ``bitvector``. Every mode is exact; only solver
-       performance differs. Not accepted with ``--backend=lean``. See :doc:`integers`.
+       performance differs. ``auto`` and ``integer`` first try a query with
+       bit operations on non-constant operands as functions known by a few
+       true facts, which can only add proofs. Not accepted with
+       ``--backend=lean``. See :doc:`integers`.
    * - ``--jobs=N``
      - Solver workers, shared by every function and obligation: functions
        are verified at once, a function's obligations run on the same
