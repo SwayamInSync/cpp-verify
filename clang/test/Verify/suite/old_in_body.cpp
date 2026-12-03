@@ -109,3 +109,84 @@ void calls_helper(int *p)
 }
 // CHECK: calls_helper
 // CHECK-SAME: helper has no contract and uses cppverify::old
+
+// In a calc, as in the check it stands for.
+void calc_inc(int *p)
+  cppverify::pre(cppverify::valid(p, 1) && 0 <= *p && *p < 100)
+  cppverify::modifies(*p)
+{
+  *p = *p + 1;
+  cppverify::calc {
+    *p;
+    == cppverify::old(*p) + 1;
+    > cppverify::old(*p);
+  }
+}
+// CHECK: Verified: calc_inc
+
+void bump(int *p)
+  cppverify::pre(cppverify::valid(p, 1) && *p < 100)
+  cppverify::modifies(*p)
+  cppverify::post(*p == cppverify::old(*p) + 1)
+{
+  *p = *p + 1;
+}
+// CHECK: Verified: bump
+
+// After a call that writes *p.
+void after_call(int *p)
+  cppverify::pre(cppverify::valid(p, 1) && *p < 50)
+  cppverify::modifies(*p)
+{
+  bump(p);
+  cppverify::check(*p == cppverify::old(*p) + 1);
+}
+// CHECK: Verified: after_call
+
+void after_call_wrong(int *p)
+  cppverify::pre(cppverify::valid(p, 1) && *p < 50)
+  cppverify::modifies(*p)
+{
+  bump(p);
+  cppverify::check(*p == cppverify::old(*p));
+}
+// CHECK: error: verification failed: after_call_wrong [assertion]
+
+// After the parameter itself was moved: its entry value, and what that
+// pointed to.
+int moved(const int *p)
+  cppverify::pre(cppverify::valid(p, 2) && p[0] == 3 && p[1] == 7)
+{
+  p = p + 1;
+  cppverify::check(*p == 7 && cppverify::old(*p) == 3 && cppverify::old(p) + 1 == p);
+  return *p;
+}
+// CHECK: Verified: moved
+
+int moved_wrong(const int *p)
+  cppverify::pre(cppverify::valid(p, 2) && p[0] == 3 && p[1] == 7)
+{
+  p = p + 1;
+  cppverify::check(cppverify::old(*p) == 7);
+  return *p;
+}
+// CHECK: error: verification failed: moved_wrong [assertion]
+
+// In a loop body, after the loop has forgotten what it wrote before.
+void in_loop(int *a, int n)
+  cppverify::pre(cppverify::valid(a, n) && 0 <= n)
+  cppverify::pre(cppverify::forall(j, 0, n, a[j] < 100))
+  cppverify::modifies(a[0 : n])
+{
+  for (int i = 0; i < n; i = i + 1)
+    cppverify::invariant(0 <= i && i <= n)
+    cppverify::invariant(cppverify::forall(j, i, n, a[j] == cppverify::old(a[j])))
+    cppverify::modifies(a[0 : n])
+    cppverify::decreases(n - i)
+  {
+    a[i] = a[i] + 1;
+    cppverify::check(cppverify::forall(j, i, i + 1, a[j] == cppverify::old(a[j]) + 1));
+    cppverify::check(cppverify::forall(j, i + 1, n, a[j] == cppverify::old(a[j])));
+  }
+}
+// CHECK: Verified: in_loop

@@ -1005,6 +1005,7 @@ class SMTLibEncoder {
           Known.Natural =
               !isSignedSort(Lo->Children[0]->Sort) || Bits->isNonNegative();
       Known.Natural |= Known.Lo && Known.Lo->isNonNegative();
+      Known.HiLiteral = integerLiteral(Expr->Children[1].get());
       if (Expr->Children[1]->K == LogicExpr::BvToInt &&
           Expr->Children[1]->Children.size() == 1)
         Known.HiSort = Expr->Children[1]->Children[0]->Sort;

@@ -1,7 +1,10 @@
 // RUN: not %cpp-verify --jobs=1 %s -- -std=c++17 2>&1 | FileCheck %s
 // RUN: rm -rf %t && %cpp-verify --jobs=1 --function=clear --dump-smt2=%t %s -- -std=c++17 > /dev/null 2>&1
 // RUN: grep -h "div __quant" -r %t | FileCheck %s --check-prefix=NATURAL
+// RUN: rm -rf %t.marked && %cpp-verify --jobs=1 --function=clear_marked --dump-smt2=%t.marked %s -- -std=c++17 2>&1 | FileCheck %s --check-prefix=MARKED
+// RUN: grep -h -A4 ":pattern" -r %t.marked | FileCheck %s --check-prefix=PATTERN
 // RUN: %if cvc5 %{ rm -rf %t.cvc5 && %cpp-verify --jobs=1 --backend=cvc5 --function=truncates --dump-smt2=%t.cvc5 %s -- -std=c++17 2>&1 | FileCheck %s --check-prefix=CVC5 %}
+// RUN: %if cvc5 %{ grep -h "(div q" -r %t.cvc5 | FileCheck %s --check-prefix=CVC5-NATURAL %}
 
 // A quantifier's variable has the range the quantifier gives it. From a
 // non-negative start, its quotient and remainder by a positive constant are
@@ -12,6 +15,9 @@
 
 // NATURAL: (div __quant
 // CVC5: Verified: truncates
+// CVC5-NATURAL: (div q
+// MARKED: Verified: clear_marked
+// PATTERN: (div __quant
 
 typedef unsigned long long u64;
 
@@ -127,3 +133,41 @@ int floors_open(int n)
   return n;
 }
 // CHECK: error: verification failed: floors_open [postcondition]
+
+// From zero the two agree, and what is false of one is false of the other.
+int natural_wrong(int n)
+  cppverify::pre(2 <= n && n <= 100)
+  cppverify::post(cppverify::forall(k, 0, n, k / 2 == k))
+{
+  return n;
+}
+// CHECK: error: verification failed: natural_wrong [postcondition]
+
+int natural_remainder_wrong(int n)
+  cppverify::pre(2 <= n && n <= 100)
+  cppverify::post(cppverify::exists(k, 0, n, k % 2 == -1))
+{
+  return n;
+}
+// CHECK: error: verification failed: natural_remainder_wrong [postcondition]
+
+// A trigger the contract names is written as the body is.
+void clear_marked(u64 *w, int d)
+  cppverify::pre(cppverify::valid(w, num_words(d)) && 0 <= d)
+  cppverify::modifies(w[0 : num_words(d)])
+  cppverify::post(cppverify::forall(k, 0, d, !test_bit(cppverify::trigger(w[k / 64]), k % 64)))
+{
+  int nw = num_words(d);
+  for (int i = 0; i < nw; i = i + 1)
+    cppverify::invariant(0 <= i && i <= nw)
+    cppverify::invariant(cppverify::forall(j, 0, i, w[j] == 0))
+    cppverify::modifies(w[0 : nw])
+    cppverify::decreases(nw - i)
+  {
+    w[i] = 0;
+  }
+  cppverify::check(cppverify::forall(k, 0, d, !test_bit(cppverify::trigger(w[k / 64]), k % 64))) by {
+    zero_bits(k % 64);
+  }
+}
+// CHECK: Verified: clear_marked
