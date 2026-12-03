@@ -14,7 +14,8 @@
 // CHECK: Verified: clear
 // CHECK: Verified: unite
 // CHECK: Verified: is_subset
-// CHECK: Summary: 10 verified
+// CHECK: Verified: client
+// CHECK: Summary: 11 verified
 
 typedef unsigned long long u64;
 
@@ -62,11 +63,11 @@ bool contains(const u64 *w, int d, int n)
 void insert(u64 *w, int d, int n)
   cppverify::pre(cppverify::valid(w, num_words(d)) && 0 <= n && n < d)
   cppverify::modifies(w[n / 64])
-  cppverify::post(cppverify::forall(k, 0, d,
+  cppverify::post(cppverify::forall(k, 0, 64 * num_words(d),
       test_bit(w[k / 64], k % 64) == (k == n || cppverify::old(test_bit(w[k / 64], k % 64)))))
 {
   w[n / 64] = set_bit(w[n / 64], n % 64);
-  cppverify::check(cppverify::forall(k, 0, d,
+  cppverify::check(cppverify::forall(k, 0, 64 * num_words(d),
       test_bit(w[k / 64], k % 64) == (k == n || cppverify::old(test_bit(w[k / 64], k % 64))))) by {
     set_bit_test(cppverify::old(w[n / 64]), n % 64, k % 64);
   }
@@ -75,7 +76,7 @@ void insert(u64 *w, int d, int n)
 void clear(u64 *w, int d)
   cppverify::pre(cppverify::valid(w, num_words(d)) && 0 <= d)
   cppverify::modifies(w[0 : num_words(d)])
-  cppverify::post(cppverify::forall(k, 0, d, !test_bit(w[k / 64], k % 64)))
+  cppverify::post(cppverify::forall(k, 0, 64 * num_words(d), !test_bit(w[k / 64], k % 64)))
 {
   int nw = num_words(d);
   for (int i = 0; i < nw; i = i + 1)
@@ -86,7 +87,7 @@ void clear(u64 *w, int d)
   {
     w[i] = 0;
   }
-  cppverify::check(cppverify::forall(k, 0, d, !test_bit(w[k / 64], k % 64))) by {
+  cppverify::check(cppverify::forall(k, 0, 64 * nw, !test_bit(w[k / 64], k % 64))) by {
     zero_bits(k % 64);
   }
 }
@@ -94,7 +95,7 @@ void clear(u64 *w, int d)
 void unite(u64 *s, const u64 *t, int d)
   cppverify::pre(cppverify::valid(s, num_words(d)) && cppverify::valid(t, num_words(d)) && 0 <= d)
   cppverify::modifies(s[0 : num_words(d)])
-  cppverify::post(cppverify::forall(k, 0, d,
+  cppverify::post(cppverify::forall(k, 0, 64 * num_words(d),
       test_bit(s[k / 64], k % 64) ==
         (cppverify::old(test_bit(s[k / 64], k % 64)) || test_bit(t[k / 64], k % 64))))
 {
@@ -108,7 +109,7 @@ void unite(u64 *s, const u64 *t, int d)
   {
     s[i] = s[i] | t[i];
   }
-  cppverify::check(cppverify::forall(k, 0, d,
+  cppverify::check(cppverify::forall(k, 0, 64 * nw,
       test_bit(s[k / 64], k % 64) ==
         (cppverify::old(test_bit(s[k / 64], k % 64)) || test_bit(t[k / 64], k % 64)))) by {
     test_bit_or(cppverify::old(s[k / 64]), t[k / 64], k % 64);
@@ -130,8 +131,6 @@ bool is_subset(const u64 *s, const u64 *t, int d)
     if ((s[i] & ~t[i]) != 0) {
       cppverify::ghost { subset_witness(s[i], t[i]); }
       cppverify::ghost int wc = cppverify::choose(c0, 0, 64, test_bit(s[i], c0) && !test_bit(t[i], c0));
-      cppverify::check(0 <= wc && wc < 64);
-      cppverify::check(test_bit(s[i], wc) && !test_bit(t[i], wc));
       cppverify::ghost int wk = 64 * i + wc;
       cppverify::check(wk / 64 == i && wk % 64 == wc);
       cppverify::check(test_bit(s[wk / 64], wk % 64) && !test_bit(t[wk / 64], wk % 64));
@@ -144,4 +143,17 @@ bool is_subset(const u64 *s, const u64 *t, int d)
     subset_bits(s[k / 64], t[k / 64], k % 64);
   }
   return true;
+}
+
+// The operations compose: each says what it does to every bit of the
+// buffer, so the unused bits stay clear for is_subset.
+bool client(u64 *a, u64 *b, int d)
+  cppverify::pre(cppverify::valid(a, num_words(d)) && cppverify::valid(b, num_words(d)) && 100 <= d)
+  cppverify::modifies(a[0 : num_words(d)], b[0 : num_words(d)])
+  cppverify::post(cppverify::result)
+{
+  clear(a, d);
+  clear(b, d);
+  insert(b, d, 70);
+  return is_subset(a, b, d);
 }
