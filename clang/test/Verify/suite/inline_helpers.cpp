@@ -420,7 +420,7 @@ int use_grow(int *p)
 {
   return grow(p, 3);
 }
-// CHECK-DAG: Unresolved: use_grow {{.*}}grow has no contract and its loop invariants use cppverify::old, whose entry would be the caller's if it were inlined; give it a contract)
+// CHECK-DAG: Unresolved: use_grow {{.*}}grow has no contract and uses cppverify::old, whose entry would be the caller's if it were inlined; give it a contract)
 
 Pt mid(Pt a, Pt b) { return Pt{(a.x + b.x) / 2, (a.y + b.y) / 2}; }
 
