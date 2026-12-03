@@ -2,7 +2,7 @@ Contract expressions
 ====================
 
 - ``cppverify::result`` — return value; **postconditions only**
-- ``cppverify::old(expr)`` — value at function entry; **postconditions and loop invariants**
+- ``cppverify::old(expr)`` — value at function entry; **postconditions, loop invariants, and the checks and ghost code of a body**
 - ``cppverify::forall(i, lo, hi, body)`` — bounded ∀ over ``i in [lo, hi)``
 - ``cppverify::exists(i, lo, hi, body)`` — bounded ∃ over ``i in [lo, hi)``
 - ``cppverify::forall(i, body)`` / ``cppverify::exists(i, body)`` — over all mathematical integers
@@ -101,7 +101,8 @@ ignored with a warning. ``--profile-quantifiers`` shows which quantifiers an
 unresolved query instantiated most. ``cppverify::choose`` and the collections exist only
 for verification. See :doc:`../book/part-ii/ch13-spec-and-proof-functions`.
 
-``cppverify::old`` is valid in postconditions and loop invariants, where it denotes the
+``cppverify::old`` is valid in postconditions, in loop invariants, and in the
+``cppverify::check`` statements and ghost code of a function body; everywhere it denotes the
 function's entry state. ``cppverify::result`` is only valid in postconditions and cannot
 occur inside ``cppverify::old`` because a return value has no function-entry state.
 Contract arithmetic is mathematical: ``+``, ``-``, ``*``, ``/``, ``%``, and
