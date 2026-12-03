@@ -642,6 +642,9 @@ z3::expr Z3Encoder::opaqueBitOperation(VCExpr::Kind K, z3::expr L, z3::expr R,
                                        1, &Pattern, 0, nullptr, Facts));
     Ctx.check_error();
     BitDefinitions.push_back(Forall);
+    // A function first met after the goal was given to the solver.
+    if (BitDefinitionsLoaded)
+      Solver.add(Forall);
   }
   return Found->second(L, R);
 }
@@ -2071,6 +2074,7 @@ Z3Encoder::encodeModuleAs(const ObligationModule &Module,
   BitShadows.clear();
   BitDefinitions.clear();
   OpaqueBitFunctions.clear();
+  BitDefinitionsLoaded = false;
   CollectionAxioms.clear();
   IndexedTerms.clear();
   SplitExtracts.clear();
@@ -2954,6 +2958,7 @@ std::optional<VerifyResult> Z3Encoder::verifyNatively(
   Native.NativeRecursion = true;
   Native.ProofOnly = ProofOnly;
   Native.AttemptOpaqueBits = false;
+  Native.OpaqueBits = OpaqueBits;
   Native.setIntegerEncoding(IntegerEncoding);
   Native.setResourceLimit(ResourceLimit);
   Native.setCertifyTimeoutMs(CertifyTimeoutMs);
@@ -3430,7 +3435,8 @@ VerifyResult Z3Encoder::verifyModule(const ObligationModule &Module,
   return withAPIError(decideModule(Module, Query, TraceEventCount));
 }
 
-/// The attempt's time is its own, so no query loses time to it.
+/// A quarter of the query's limits, and of the default timeout when the
+/// query has neither a timeout nor a resource limit.
 std::optional<VerifyResult>
 Z3Encoder::proveWithOpaqueBits(const ObligationModule &Module,
                                const LogicExpr *Query,
@@ -3439,10 +3445,12 @@ Z3Encoder::proveWithOpaqueBits(const ObligationModule &Module,
   Opaque.setIntegerEncoding(MachineIntegerEncoding::Integer);
   Opaque.OpaqueBits = true;
   Opaque.setProofOnly(true);
-  Opaque.setResourceLimit(ResourceLimit / 4);
+  Opaque.setSequenceFacts(SequenceFacts);
+  Opaque.setResourceLimit(opaqueBitsResourceLimit());
   Opaque.setCertifyTimeoutMs(CertifyTimeoutMs);
-  Opaque.setTimeoutMs(TimeoutMs > 0 ? std::max(TimeoutMs / 4, 1U)
-                                    : DefaultOpaqueBitsMs);
+  Opaque.setTimeoutMs(TimeoutMs > 0       ? std::max(TimeoutMs / 4, 1U)
+                      : ResourceLimit > 0 ? 0
+                                          : DefaultOpaqueBitsMs);
   PassScope Scope(*this, Opaque);
   VerifyResult Result = Opaque.verifyModule(Module, Query, TraceEventCount);
   if (Result.Status != VerifyStatus::Verified)
@@ -3472,11 +3480,19 @@ VerifyResult Z3Encoder::decideModule(const ObligationModule &Module,
     if (std::optional<VerifyResult> Proved =
             proveWithOpaqueBits(Module, Query, TraceEventCount))
       return std::move(*Proved);
-    QueryStart = std::chrono::steady_clock::now();
+    // The attempt's time is the query's: what is left decides it exactly.
+    if (TimeoutMs > 0) {
+      const auto Left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            QueryStart + std::chrono::milliseconds(TimeoutMs) -
+                            std::chrono::steady_clock::now())
+                            .count();
+      TimeoutMs = static_cast<unsigned>(std::max<long long>(Left, 1));
+    }
   }
   Solver.add(*EncodedGoal);
   for (const z3::expr &Definition : BitDefinitions)
     Solver.add(Definition);
+  BitDefinitionsLoaded = true;
   const LogicExpr &Asked = Query ? *Query : *Module.CounterexampleQuery;
   if (!NativeRecursion) {
     // Applications at closed arguments are computed, not searched for.
