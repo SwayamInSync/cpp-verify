@@ -39,6 +39,12 @@ quarter of ``--timeout`` needs a longer one. A query on bit-vectors by
 ``--int-encoding=bitvector`` is not tried this way. See :doc:`language/integers` and
 :doc:`book/part-ii/ch14-pointers-frames-modifies`.
 
+**The entry state in a body.** ``cppverify::old`` was accepted only in
+postconditions and loop invariants, so a lemma could not be applied to what
+a buffer held before a loop rewrote it. It is now accepted in
+``cppverify::check`` and in ghost code of a function body, with the same
+meaning. See :doc:`language/ghost-proofs`.
+
 0.2.0
 -----
 
