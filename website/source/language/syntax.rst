@@ -198,7 +198,7 @@ Full table:
      - Expression
      - Some integer satisfying ``e``
    * - ``cppverify::old(expr)``
-     - In ``cppverify::post`` / ``cppverify::invariant``
+     - In ``cppverify::post`` / ``cppverify::invariant`` / ``cppverify::check`` and ghost code
      - Pre-state value
    * - ``cppverify::result``
      - In ``cppverify::post``
