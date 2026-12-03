@@ -1967,7 +1967,8 @@ def err_cppverify_index_outside_range_for : Error<
 def err_result_in_old_expression : Error<
   "'cppverify::result' has no value in the function pre-state">;
 def err_old_outside_postcondition : Error<
-  "'cppverify::old' can only be used in postconditions and loop invariants">;
+  "'cppverify::old' can only be used in postconditions, loop invariants, and "
+  "the checks and ghost code of a function body">;
 def err_cppverify_trigger_outside_quantifier : Error<
   "'cppverify::trigger' marks a term of a quantifier body">;
 def err_cppverify_unqualified : Error<
