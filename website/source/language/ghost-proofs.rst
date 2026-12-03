@@ -14,7 +14,7 @@ Ghost statements
 - ``cppverify::check(cppverify::forall(k, lo, hi, p)) by { ... }`` — prove ``p`` for one
   arbitrary ``k`` in ``[lo, hi)``, which the block may read but not assign;
   the ``cppverify::forall`` holds afterwards
-- ``cppverify::old(e)`` in a check or in ghost code — the value of ``e`` at function
+- ``cppverify::old(e)`` in a check, a calc, or ghost code — the value of ``e`` at function
   entry, as in a postcondition, so a lemma can be applied to what memory held
   before the body wrote it (`The entry state in a body`_)
 - ``cppverify::calc { e0; op { ... } e1; ... }`` — a chain of steps, each proved like
@@ -92,7 +92,7 @@ In ``last_is_largest`` the block proves the body for one ``k``, and the
 The entry state in a body
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``cppverify::old(e)`` in a ``cppverify::check`` or in ghost code is the value of ``e`` when the
+``cppverify::old(e)`` in a ``cppverify::check``, a ``cppverify::calc``, or ghost code is the value of ``e`` when the
 function was entered, exactly as in a postcondition. After a loop has
 rewritten a buffer, that is how a lemma is applied to what each element held
 before:
