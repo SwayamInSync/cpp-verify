@@ -69,11 +69,11 @@ The code
    void insert(u64 *w, int d, int n)
      cv::pre(cv::valid(w, num_words(d)) && 0 <= n && n < d)
      cv::modifies(w[n / 64])
-     cv::post(cv::forall(k, 0, d,
+     cv::post(cv::forall(k, 0, 64 * num_words(d),
          test_bit(w[k / 64], k % 64) == (k == n || cv::old(test_bit(w[k / 64], k % 64)))))
    {
      w[n / 64] = set_bit(w[n / 64], n % 64);
-     cv::check(cv::forall(k, 0, d,
+     cv::check(cv::forall(k, 0, 64 * num_words(d),
          test_bit(w[k / 64], k % 64) == (k == n || cv::old(test_bit(w[k / 64], k % 64))))) by {
        set_bit_test(cv::old(w[n / 64]), n % 64, k % 64);
      }
@@ -82,7 +82,7 @@ The code
    void clear(u64 *w, int d)
      cv::pre(cv::valid(w, num_words(d)) && 0 <= d)
      cv::modifies(w[0 : num_words(d)])
-     cv::post(cv::forall(k, 0, d, !test_bit(w[k / 64], k % 64)))
+     cv::post(cv::forall(k, 0, 64 * num_words(d), !test_bit(w[k / 64], k % 64)))
    {
      int nw = num_words(d);
      for (int i = 0; i < nw; i = i + 1)
@@ -93,7 +93,7 @@ The code
      {
        w[i] = 0;
      }
-     cv::check(cv::forall(k, 0, d, !test_bit(w[k / 64], k % 64))) by {
+     cv::check(cv::forall(k, 0, 64 * nw, !test_bit(w[k / 64], k % 64))) by {
        zero_bits(k % 64);
      }
    }
@@ -101,7 +101,7 @@ The code
    void unite(u64 *s, const u64 *t, int d)
      cv::pre(cv::valid(s, num_words(d)) && cv::valid(t, num_words(d)) && 0 <= d)
      cv::modifies(s[0 : num_words(d)])
-     cv::post(cv::forall(k, 0, d,
+     cv::post(cv::forall(k, 0, 64 * num_words(d),
          test_bit(s[k / 64], k % 64) ==
            (cv::old(test_bit(s[k / 64], k % 64)) || test_bit(t[k / 64], k % 64))))
    {
@@ -115,7 +115,7 @@ The code
      {
        s[i] = s[i] | t[i];
      }
-     cv::check(cv::forall(k, 0, d,
+     cv::check(cv::forall(k, 0, 64 * nw,
          test_bit(s[k / 64], k % 64) ==
            (cv::old(test_bit(s[k / 64], k % 64)) || test_bit(t[k / 64], k % 64)))) by {
        test_bit_or(cv::old(s[k / 64]), t[k / 64], k % 64);
@@ -137,8 +137,6 @@ The code
        if ((s[i] & ~t[i]) != 0) {
          cv::ghost { subset_witness(s[i], t[i]); }
          cv::ghost int wc = cv::choose(c0, 0, 64, test_bit(s[i], c0) && !test_bit(t[i], c0));
-         cv::check(0 <= wc && wc < 64);
-         cv::check(test_bit(s[i], wc) && !test_bit(t[i], wc));
          cv::ghost int wk = 64 * i + wc;
          cv::check(wk / 64 == i && wk % 64 == wc);
          cv::check(test_bit(s[wk / 64], wk % 64) && !test_bit(t[wk / 64], wk % 64));
@@ -153,6 +151,19 @@ The code
      return true;
    }
 
+   // The operations compose: each says what it does to every bit of the
+   // buffer, so the unused bits stay clear for is_subset.
+   bool client(u64 *a, u64 *b, int d)
+     cv::pre(cv::valid(a, num_words(d)) && cv::valid(b, num_words(d)) && 100 <= d)
+     cv::modifies(a[0 : num_words(d)], b[0 : num_words(d)])
+     cv::post(cv::result)
+   {
+     clear(a, d);
+     clear(b, d);
+     insert(b, d, 70);
+     return is_subset(a, b, d);
+   }
+
 .. code-block:: text
 
    Verified: set_bit_test [backend=z3]
@@ -165,15 +176,19 @@ The code
    Verified: clear [backend=z3]
    Verified: unite [backend=z3]
    Verified: is_subset [backend=z3]
+   Verified: client [backend=z3]
 
 How the proofs go
 -----------------
 
 **The specification is about elements.** ``test_bit(w[k / 64], k % 64)`` says
-that ``k`` is in the set, and every postcondition is a statement for all
-``k`` below the domain size ``d``. There is no separate model of the set:
-the ``constexpr`` functions the code could call are the vocabulary of the
-contracts.
+that ``k`` is in the set. ``contains`` and ``is_subset`` answer for the
+elements below the domain size ``d``; the operations that write say what
+happens to every bit of the buffer, so the bits of the last word beyond
+``d`` stay clear from ``clear`` on. That is what ``is_subset`` asks of its
+first argument, and ``client`` shows the operations fit together. There is
+no separate model of the set: the ``constexpr`` functions the code could
+call are the vocabulary of the contracts.
 
 **Loops are proved on words.** The invariant of ``unite`` says that the
 words done so far are ``old | t`` and the others are untouched. The body
@@ -184,16 +199,18 @@ a few true facts (see :doc:`../language/integers`).
 **Bits come from lemmas.** ``test_bit_or`` says what ``|`` does to one bit.
 It is a ``cv::proof`` function over plain values with an empty body: the
 solver decides it on bit-vectors by itself. After the loop, one
-``cv::check(cv::forall(k, 0, d, ...)) by { test_bit_or(...); }`` turns the
+``cv::check(cv::forall(k, 0, 64 * nw, ...)) by { test_bit_or(...); }`` turns the
 word-level invariant into the postcondition, and ``cv::old(s[k / 64])``
 names the word the buffer held on entry.
 
 **A failing test has a witness.** ``is_subset`` returns ``false`` when
 ``s[i] & ~t[i]`` is not zero. The postcondition then needs an element of
 ``s`` that is not in ``t``: ``subset_witness`` says a differing bit exists,
-``cv::choose`` names its position ``wc``, and bit ``64 * i + wc`` is the
-element. That it lies below ``d`` is where the second precondition is used:
-the bits of the last word beyond the domain are zero in ``s``.
+``cv::choose`` names its position ``wc``, and bit ``wk = 64 * i + wc`` is
+the element. The three checks walk there: ``wk`` is in word ``i`` at
+position ``wc``, so it is in ``s`` and not in ``t``, and it lies below
+``d``, which is where the second precondition is used: the bits of the last
+word beyond the domain are zero in ``s``.
 
 **Ranges start at zero.** The precondition on the unused bits is written
 ``forall(k, 0, 64 * num_words(d), k < d || ...)`` rather than with a range
@@ -209,6 +226,11 @@ What is different from the Verus version
   library containers yet (see :doc:`../language/limitations`).
 - The set is not a value of its own (Verus: a ``Set<nat>`` view). The
   contracts quantify over elements instead.
-- ``unite`` does not return whether the set changed. Stating that bit by
+- ``unite`` does not return whether the set changed. Proving that bit by
   bit needs ``cv::old`` of a word at a witness index held in a ghost
   variable, which ``cv::old`` does not accept.
+- ``unite(s, t, d)`` is for two different buffers: a pointer the function
+  writes through is assumed not to alias its other pointer parameters.
+- A caller that needs ``is_subset`` to answer ``false`` has to name the
+  element that is in one set and not in the other; the solver does not find
+  it from the bit numbers alone.
