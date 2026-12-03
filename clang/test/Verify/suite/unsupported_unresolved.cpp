@@ -1,5 +1,6 @@
 // RUN: not %cpp-verify --jobs=1 %s -- -std=c++17 2>&1 | FileCheck %s --check-prefix=REACHED
 // RUN: not %cpp-verify --jobs=1 --solver-rlimit=1 %s -- -std=c++17 2>&1 | FileCheck %s --check-prefix=GAVE-UP
+// RUN: %if cvc5 %{ not %cpp-verify --jobs=1 --backend=race --solver-rlimit=1 %s -- -std=c++17 2>&1 | FileCheck %s --check-prefix=ONCE %}
 
 // A construct the verifier cannot model fails closed unless the solver shows
 // that it is never reached. A solver that gives up on that question keeps
@@ -29,4 +30,9 @@ void never(int *p, int n)
     helper(p);
 }
 // REACHED: Verified: never
+
+// The note once, also from a backend that passes on another's result.
+// ONCE: Unresolved: reached
+// ONCE-SAME: helper has no contract and uses cppverify::old
+// ONCE-NOT: give it a contract; helper has no contract
 // GAVE-UP: Unresolved: never [backend=z3] [reason=solver.resource-limit] ({{.*}}; helper has no contract and uses cppverify::old
