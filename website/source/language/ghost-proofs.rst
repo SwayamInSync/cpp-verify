@@ -14,6 +14,9 @@ Ghost statements
 - ``cppverify::check(cppverify::forall(k, lo, hi, p)) by { ... }`` — prove ``p`` for one
   arbitrary ``k`` in ``[lo, hi)``, which the block may read but not assign;
   the ``cppverify::forall`` holds afterwards
+- ``cppverify::old(e)`` in a check or in ghost code — the value of ``e`` at function
+  entry, as in a postcondition, so a lemma can be applied to what memory held
+  before the body wrote it (`The entry state in a body`_)
 - ``cppverify::calc { e0; op { ... } e1; ... }`` — a chain of steps, each proved like
   an assert-by, concluding the combined relation between ``e0`` and the last
   term
@@ -85,6 +88,56 @@ unreachable only in the proof model.
 
 In ``last_is_largest`` the block proves the body for one ``k``, and the
 ``cppverify::forall`` holds after it; the lemma's own facts stay inside the block.
+
+The entry state in a body
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``cppverify::old(e)`` in a ``cppverify::check`` or in ghost code is the value of ``e`` when the
+function was entered, exactly as in a postcondition. After a loop has
+rewritten a buffer, that is how a lemma is applied to what each element held
+before:
+
+.. code-block:: cpp
+
+   cv::proof void doubled(int a)
+     cv::pre(0 <= a && a < 1000)
+     cv::post(a + a == 2 * a)
+   {
+   }
+
+   void twice(int *a, int n)
+     cv::pre(cv::valid(a, n) && 0 <= n)
+     cv::pre(cv::forall(j, 0, n, 0 <= a[j] && a[j] < 1000))
+     cv::modifies(a[0 : n])
+     cv::post(cv::forall(j, 0, n, a[j] == 2 * cv::old(a[j])))
+   {
+     for (int i = 0; i < n; i = i + 1)
+       cv::invariant(0 <= i && i <= n)
+       cv::invariant(cv::forall(j, 0, i, a[j] == cv::old(a[j]) + cv::old(a[j])))
+       cv::invariant(cv::forall(j, i, n, a[j] == cv::old(a[j])))
+       cv::modifies(a[0 : n])
+       cv::decreases(n - i)
+     {
+       a[i] = a[i] + a[i];
+     }
+     cv::check(cv::forall(j, 0, n, a[j] == 2 * cv::old(a[j]))) by {
+       doubled(cv::old(a[j]));
+     }
+   }
+
+.. code-block:: text
+
+   Verified: doubled [backend=z3]
+   Verified: twice [backend=z3]
+
+A parameter inside ``cppverify::old`` has its entry value, whatever the body assigned
+to it since. A local variable has no value at entry and is rejected there
+(``cppverify::old(...) cannot refer to local variable without a
+function-entry state``); the variable of a quantifier or of
+``check(forall ...) by`` is not a local in that sense and may index the old
+state, as ``j`` does above. Executable code cannot use ``cppverify::old``.
+A function without a contract that uses it is not inlined into its callers,
+since the entry would be the caller's; give it a contract.
 
 Spec and proof functions
 ------------------------
