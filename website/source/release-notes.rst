@@ -60,6 +60,12 @@ C++ leaves undefined for some operands (a shift, a division) was
 call's definedness. The condition is now checked for every candidate of the
 range, as the body of a quantifier is. See :doc:`language/expressions`.
 
+**A bitset, bit by bit.** With the entries above, a bitset over a buffer of
+words verifies with element-level specifications for ``contains``,
+``insert``, ``clear``, ``unite``, and ``is_subset`` in a few seconds; every
+one of them was ``Unresolved [solver.timeout]`` in 0.2.0. See
+:doc:`case-studies/bitset`.
+
 Diagnostics
 ~~~~~~~~~~~
 
