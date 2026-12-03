@@ -45,6 +45,14 @@ a buffer held before a loop rewrote it. It is now accepted in
 ``cppverify::check`` and in ghost code of a function body, with the same
 meaning. See :doc:`language/ghost-proofs`.
 
+**Bit and word indices under a quantifier.** A fact proved for every ``k``
+about ``w[k / 64]`` and ``k % 64`` was not found again for the same
+statement later, because the quotient reached the solver as a case split on
+signs: a postcondition identical to a ``cppverify::check`` just proved timed
+out. For a quantifier's variable from a non-negative constant, a quotient
+or remainder by a positive constant is now the solver's own. See
+:doc:`language/integers`.
+
 0.2.0
 -----
 
