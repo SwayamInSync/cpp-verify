@@ -123,9 +123,11 @@ the body stores ``old | t``, and nothing about the bits is asked.
 
 The attempt never reports a failure: what it does not prove is decided by the
 exact encoding the mode selects, as before, and a counterexample always comes
-from that. The attempt has a quarter of ``--timeout`` to itself (7.5 seconds
-when there is no timeout), in addition to the query's own time.
-``--int-encoding=bitvector`` skips it.
+from that. The attempt takes up to a quarter of the query's time and of
+``--solver-rlimit`` (7.5 seconds when neither limit is set), and the exact
+encoding has what is left of the time. A query that
+``--int-encoding=bitvector`` puts on bit-vectors is not tried this way; where
+the verifier retries an unresolved one on integers, the retry is.
 
 A claim about the bits themselves, such as that setting bit ``b`` changes no
 other bit, does not follow from those facts. State it as a
