@@ -1,4 +1,4 @@
-// RUN: %cpp-verify --jobs=1 %s -- -std=c++17 2>&1 | FileCheck %s
+// RUN: not %cpp-verify --jobs=1 %s -- -std=c++17 2>&1 | FileCheck %s
 // RUN: rm -rf %t && %cpp-verify --jobs=1 --function=clear --dump-smt2=%t %s -- -std=c++17 > /dev/null 2>&1
 // RUN: grep -h "div __quant" -r %t | FileCheck %s --check-prefix=NATURAL
 // RUN: %if cvc5 %{ rm -rf %t.cvc5 && %cpp-verify --jobs=1 --backend=cvc5 --function=truncates --dump-smt2=%t.cvc5 %s -- -std=c++17 2>&1 | FileCheck %s --check-prefix=CVC5 %}
@@ -109,3 +109,21 @@ int truncates(int x)
   return x;
 }
 // CHECK: Verified: truncates
+
+// The same from a start below zero with an end the solver does not know,
+// which keeps the quantifier a quantifier.
+int truncates_open(int n)
+  cppverify::pre(-2 <= n && n <= 0)
+  cppverify::post(cppverify::forall(k, -3, n, k / 2 >= -1 && k % 2 <= 0 && k / 2 * 2 + k % 2 == k))
+{
+  return n;
+}
+// CHECK: Verified: truncates_open
+
+int floors_open(int n)
+  cppverify::pre(-2 <= n && n <= 0)
+  cppverify::post(cppverify::forall(k, -3, n, k / 2 == -2 || k / 2 == -1))
+{
+  return n;
+}
+// CHECK: error: verification failed: floors_open [postcondition]
