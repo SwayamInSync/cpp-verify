@@ -1773,6 +1773,8 @@ z3::expr Z3Encoder::encodeVC(const VCExpr *Root) {
     return Ctx.bool_val(false);
   }
   std::map<const VCExpr *, z3::expr> Done;
+  /// What NaturalBinders said of a quantifier's variable around it.
+  std::map<const VCExpr *, bool> WasNatural;
   std::vector<const VCExpr *> Stack = {Root};
   while (!Stack.empty()) {
     const VCExpr *E = Stack.back();
@@ -1786,20 +1788,24 @@ z3::expr Z3Encoder::encodeVC(const VCExpr *Root) {
       Vars.emplace(E->Binder, std::move(Bound));
     }
     // The children are encoded before the quantifier, so what its range
-    // says of the variable is noted here. Binder names are unique.
+    // says of the variable is noted here, on the first visit, and holds
+    // until the quantifier and its triggers are encoded. A quantifier
+    // without such a range says nothing of a variable of the same name.
     const bool Quantifier = E->K == VCExpr::Forall || E->K == VCExpr::Exists;
-    if (Quantifier && E->Children.size() == 3 && E->Children[0]) {
-      const VCExpr *Lo = E->Children[0].get();
-      const bool Literal =
-          Lo->K == VCExpr::IntLit ||
-          (Lo->K == VCExpr::BvToInt && Lo->Children.size() == 1 &&
-           Lo->Children[0] && Lo->Children[0]->K == VCExpr::IntLit);
+    if (Quantifier && !WasNatural.count(E)) {
       auto It = Vars.find(E->Binder);
-      if (Literal && It != Vars.end() && It->second.is_int() &&
-          !NaturalBinders.count(It->second.id())) {
+      const unsigned Id = It != Vars.end() ? It->second.id() : 0;
+      WasNatural[E] = NaturalBinders.erase(Id) != 0;
+      const VCExpr *Lo =
+          E->Children.size() == 3 ? E->Children[0].get() : nullptr;
+      const bool Literal =
+          Lo && (Lo->K == VCExpr::IntLit ||
+                 (Lo->K == VCExpr::BvToInt && Lo->Children.size() == 1 &&
+                  Lo->Children[0] && Lo->Children[0]->K == VCExpr::IntLit));
+      if (Literal && It != Vars.end() && It->second.is_int()) {
         std::optional<llvm::APInt> Start = wideNumeral(encodeVC(Lo).simplify());
         if (Start && Start->isNonNegative())
-          NaturalBinders.insert(It->second.id());
+          NaturalBinders.insert(Id);
       }
     }
     bool Pending = false;
@@ -1813,10 +1819,18 @@ z3::expr Z3Encoder::encodeVC(const VCExpr *Root) {
     if (Pending)
       continue;
     Stack.pop_back();
-    if (Quantifier)
-      if (auto It = Vars.find(E->Binder); It != Vars.end())
-        NaturalBinders.erase(It->second.id());
+    // The binder leaves Vars with its quantifier.
+    const unsigned BinderId = [&] {
+      auto It = Vars.find(E->Binder);
+      return Quantifier && It != Vars.end() ? It->second.id() : 0;
+    }();
     z3::expr Enc = encodeVCNode(E, Done);
+    if (Quantifier) {
+      NaturalBinders.erase(BinderId);
+      if (WasNatural[E])
+        NaturalBinders.insert(BinderId);
+      WasNatural.erase(E);
+    }
     Done.insert({E, std::move(Enc)});
   }
   return Done.at(Root);
