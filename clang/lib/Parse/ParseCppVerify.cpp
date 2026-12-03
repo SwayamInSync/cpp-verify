@@ -1095,6 +1095,7 @@ StmtResult Parser::ParseGhostBlock() {
   SourceLocation GhostLoc = ConsumeCppVerify();
   llvm::SaveAndRestore<unsigned> ContextRAII(CppVerifyContextDepth,
                                              CppVerifyContextDepth + 1);
+  llvm::SaveAndRestore<bool> GhostRAII(InBodyGhostCode, true);
 
   // A ghost declaration declares function-scoped ghost variables: the
   // declaration joins the enclosing scope, and the statement is erased.
@@ -1134,6 +1135,7 @@ StmtResult Parser::ParseContractAssert() {
   SourceLocation CALoc = ConsumeCppVerify();
   llvm::SaveAndRestore<unsigned> ContextRAII(CppVerifyContextDepth,
                                              CppVerifyContextDepth + 1);
+  llvm::SaveAndRestore<bool> GhostRAII(InBodyGhostCode, true);
 
   if (Tok.isNot(tok::l_paren)) {
     Diag(Tok, diag::err_contract_expected_lparen) << "cppverify::check";
@@ -1436,7 +1438,8 @@ ExprResult Parser::ParseOldExpr() {
   SourceLocation OldLoc = ConsumeCppVerify();
 
   // In a loop invariant, old(...) still denotes the function-entry state.
-  if (!InContractPostcondition && !InLoopContractInvariant) {
+  if (!InContractPostcondition && !InLoopContractInvariant &&
+      !InBodyGhostCode) {
     Diag(OldLoc, diag::err_old_outside_postcondition);
     if (Tok.is(tok::l_paren)) {
       BalancedDelimiterTracker T(*this, tok::l_paren);
