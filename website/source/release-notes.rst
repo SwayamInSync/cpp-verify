@@ -62,6 +62,14 @@ range, as the body of a quantifier is. An operation written in the condition
 itself, such as ``choose(c, 0, 70, (a >> c) != 0)``, was not checked at all
 and is now checked the same way. See :doc:`language/expressions`.
 
+**A bitset, bit by bit.** With the entries above, a bitset over a buffer of
+words verifies with element-level specifications for ``contains``,
+``insert``, ``clear``, ``unite``, and ``is_subset`` in a few seconds, and a
+client that chains them. In 0.2.0 the same source was rejected for its
+``cppverify::old`` in a check, and written without it, the functions that
+combine a buffer read with a bit operation timed out. See
+:doc:`case-studies/bitset`.
+
 Diagnostics
 ~~~~~~~~~~~
 
