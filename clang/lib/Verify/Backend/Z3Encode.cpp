@@ -1667,6 +1667,31 @@ z3::expr Z3Encoder::quantify(const VCExpr *E, bool Forall,
       Terms.resize(0);
       break;
     }
+    // An argument that does not mention a binder may hold an ite, as the
+    // value of a bit-vector does: it is named, as a whole closed term is.
+    std::function<std::optional<z3::expr>(const z3::expr &)> Named =
+        [&](const z3::expr &T) -> std::optional<z3::expr> {
+      std::set<unsigned> Seen;
+      if (!containsIte(T, Seen))
+        return T;
+      if (!mentionsBinder(T))
+        return patternable(T);
+      if (!T.is_app() || T.decl().decl_kind() == Z3_OP_ITE)
+        return std::nullopt;
+      z3::expr_vector Args(Ctx);
+      for (unsigned I = 0; I != T.num_args(); ++I) {
+        std::optional<z3::expr> Arg = Named(T.arg(I));
+        if (!Arg)
+          return std::nullopt;
+        Args.push_back(*Arg);
+      }
+      return T.decl()(Args);
+    };
+    Term = Named(*Term);
+    if (!Term) {
+      Terms.resize(0);
+      break;
+    }
     Terms.push_back(*Term);
   }
   std::vector<Z3_app> Bound;
