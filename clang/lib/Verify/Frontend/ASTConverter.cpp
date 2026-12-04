@@ -6553,7 +6553,8 @@ ASTConverter::choiceApplication(const ContractChooseExpr *C,
                                 std::vector<std::unique_ptr<VExpr>> Args,
                                 const VType &ValueType, bool ReadsHeap,
                                 SourceLocation Loc) {
-  auto Call = std::make_unique<VSpecCallExpr>("choose", Identity,
+  auto Call = std::make_unique<VSpecCallExpr>(
+      C->isSetComprehension() ? "set_of" : "choose", Identity,
                                               std::move(Args), ValueType, Loc,
                                               ReadsHeap);
   // Executable-style code stores the mathematical choice in a C++ type.
