@@ -158,9 +158,14 @@ private:
       const auto *C = static_cast<const VConditionalExpr *>(E);
       return join(originsOf(C->Then.get(), S), originsOf(C->Else.get(), S));
     }
-    case VExpr::Old:
-      return originsOf(static_cast<const VOldExpr *>(E)->Inner.get(),
-                       EntryState);
+    case VExpr::Old: {
+      // A parameter has its entry origins; a local did not exist at entry
+      // and is read as it is now.
+      State Mixed = S;
+      for (const auto &[Name, Origins] : EntryState)
+        Mixed[Name] = Origins;
+      return originsOf(static_cast<const VOldExpr *>(E)->Inner.get(), Mixed);
+    }
     default:
       return std::nullopt;
     }
@@ -173,7 +178,8 @@ private:
       auto *V = static_cast<VVarExpr *>(E);
       if (V->Ty.Kind != VTypeKind::Ptr || !V->ProvenanceVariable.empty())
         return;
-      OriginSet Origins = lookup(AtEntry ? EntryState : S, V->Name);
+      OriginSet Origins = lookup(
+          AtEntry && EntryState.count(V->Name) ? EntryState : S, V->Name);
       V->OriginCompanion.clear();
       if (Origins) {
         V->Origins = std::vector<std::string>(Origins->begin(), Origins->end());
