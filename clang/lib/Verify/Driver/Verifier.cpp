@@ -1103,7 +1103,7 @@ static bool isSpecFact(const PassiveStmt &S, const FunctionMap &Specs) {
 }
 
 /// The specs a program applies before its statement \p Count, by name, a
-/// lifted choice as cppverify::choose.
+/// lifted choice as cppverify::choose or cppverify::set_of.
 static std::set<std::string> specsApplied(const PassiveProgram &P,
                                           size_t Count) {
   std::set<std::string> Names;
@@ -1114,7 +1114,8 @@ static std::set<std::string> specsApplied(const PassiveProgram &P,
       const auto *Call = static_cast<const VSpecCallExpr *>(E);
       auto It = P.SpecFunctions.find(Call->CalleeIdentity);
       if (It != P.SpecFunctions.end() && It->second->IsChoice)
-        Names.insert("cppverify::" + Call->Callee);
+        Names.insert(Call->Callee == "set_of" ? "cppverify::set_of"
+                                              : "cppverify::choose");
       else if (It == P.SpecFunctions.end() || !It->second->IsBuiltin)
         Names.insert(Call->Callee);
     }
