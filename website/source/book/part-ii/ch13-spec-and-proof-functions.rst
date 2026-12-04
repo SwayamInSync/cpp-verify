@@ -1095,6 +1095,24 @@ of the data, and contracts can state what an operation does to it, as
 :doc:`../../language/expressions` and the bitset of
 :doc:`../../case-studies/bitset`).
 
+.. code-block:: cpp
+
+   cv::spec cv::set zeros(const int *a, int n) {
+     return cv::set_of(k, 0, n, a[k] == 0);
+   }
+
+   void clear_one(int *a, int n, int i)
+     cv::pre(cv::valid(a, n) && 0 <= i && i < n)
+     cv::modifies(a[i])
+     cv::post(zeros(a, n) == cv::old(zeros(a, n)).insert(i))
+   {
+     a[i] = 0;
+   }
+
+.. code-block:: text
+
+   Verified: clear_one [backend=z3]
+
 Spec functions over collections recurse on their size:
 
 .. code-block:: cpp
