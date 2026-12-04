@@ -430,6 +430,8 @@ void Parser::ParseFunctionContractClauseList(FunctionContractClauses &Clauses) {
   const bool IsProofFn = I.IsProof;
   llvm::SaveAndRestore<unsigned> ContextRAII(CppVerifyContextDepth,
                                              CppVerifyContextDepth + 1);
+  // The clauses of a function declared inside ghost code are its own.
+  llvm::SaveAndRestore<bool> GhostRAII(InBodyGhostCode, false);
   // ACSL behaviors: pre and post clauses after behavior(name, assumes)
   // belong to it; complete_behaviors and disjoint_behaviors relate the
   // assumptions of all, or of the named, behaviors.
@@ -1018,6 +1020,7 @@ StmtResult Parser::ParseCalcStatement() {
     return StmtError();
   llvm::SaveAndRestore<unsigned> ContextRAII(CppVerifyContextDepth,
                                              CppVerifyContextDepth + 1);
+  llvm::SaveAndRestore<bool> GhostRAII(InBodyGhostCode, true);
   auto term = [&]() -> Expr * {
     ExprResult E = finishCppVerifyExpression(ParseExpression());
     if (E.isInvalid() || ExpectAndConsume(tok::semi)) {
@@ -1095,6 +1098,7 @@ StmtResult Parser::ParseGhostBlock() {
   SourceLocation GhostLoc = ConsumeCppVerify();
   llvm::SaveAndRestore<unsigned> ContextRAII(CppVerifyContextDepth,
                                              CppVerifyContextDepth + 1);
+  llvm::SaveAndRestore<bool> GhostRAII(InBodyGhostCode, true);
 
   // A ghost declaration declares function-scoped ghost variables: the
   // declaration joins the enclosing scope, and the statement is erased.
@@ -1134,6 +1138,7 @@ StmtResult Parser::ParseContractAssert() {
   SourceLocation CALoc = ConsumeCppVerify();
   llvm::SaveAndRestore<unsigned> ContextRAII(CppVerifyContextDepth,
                                              CppVerifyContextDepth + 1);
+  llvm::SaveAndRestore<bool> GhostRAII(InBodyGhostCode, true);
 
   if (Tok.isNot(tok::l_paren)) {
     Diag(Tok, diag::err_contract_expected_lparen) << "cppverify::check";
@@ -1436,7 +1441,8 @@ ExprResult Parser::ParseOldExpr() {
   SourceLocation OldLoc = ConsumeCppVerify();
 
   // In a loop invariant, old(...) still denotes the function-entry state.
-  if (!InContractPostcondition && !InLoopContractInvariant) {
+  if (!InContractPostcondition && !InLoopContractInvariant &&
+      !InBodyGhostCode) {
     Diag(OldLoc, diag::err_old_outside_postcondition);
     if (Tok.is(tok::l_paren)) {
       BalancedDelimiterTracker T(*this, tok::l_paren);

@@ -426,8 +426,8 @@ private:
       Body.push_back(cloneVStmt(S.get()));
     if (readsEntryOrResult(Body))
       return unsupported(C, H.Name +
-                                " has no contract and its loop invariants use "
-                                "cppverify::old, whose entry would be the "
+                                " has no contract and uses cppverify::old, "
+                                "whose entry would be the "
                                 "caller's if it were inlined; give it a "
                                 "contract");
     const size_t Size = countStatements(Body);

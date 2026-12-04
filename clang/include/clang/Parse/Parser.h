@@ -7666,6 +7666,10 @@ public:
   bool DiagnosedMissingCppVerifyHeader = false;
   /// True when parsing a loop invariant; old(...) denotes function entry.
   bool InLoopContractInvariant = false;
+  /// True when parsing a check, a ghost block, or a calc statement of a
+  /// function body, where old(...) denotes function entry too; false again
+  /// in the contract clauses of a function declared there.
+  bool InBodyGhostCode = false;
   /// True while parsing a modifies footprint, where p[start : length] names
   /// a range of cells.
   bool InContractFootprint = false;

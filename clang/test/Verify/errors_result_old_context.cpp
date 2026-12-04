@@ -19,7 +19,7 @@ int f1(int x)
 int f2(int x)
   cppverify::pre(x > 0)
 {
-  return cppverify::old(x); // expected-error {{'cppverify::old' can only be used in postconditions and loop invariants}}
+  return cppverify::old(x); // expected-error {{'cppverify::old' can only be used in postconditions, loop invariants, and the checks and ghost code of a function body}}
 }
 
 // ---------------------------------------------------------------------------
@@ -35,7 +35,7 @@ int f3(int x)
 // 4. old() in precondition
 // ---------------------------------------------------------------------------
 int f4(int x)
-  cppverify::pre(cppverify::old(x) > 0) // expected-error {{'cppverify::old' can only be used in postconditions and loop invariants}}
+  cppverify::pre(cppverify::old(x) > 0) // expected-error {{'cppverify::old' can only be used in postconditions, loop invariants, and the checks and ghost code of a function body}}
 {
   return x;
 }
@@ -88,4 +88,29 @@ int f8(int x)
 {
   int result = old(x);
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// result in a check of a body, and old() in the clauses of a function declared
+// inside ghost code
+// ---------------------------------------------------------------------------
+int f_body_result(int x)
+  cppverify::pre(x > 0)
+{
+  cppverify::check(cppverify::result > 0); // expected-error {{'cppverify::result' can only be used in postconditions}}
+  return x;
+}
+
+int f_ghost_local_class(int x)
+{
+  cppverify::ghost {
+    struct L {
+      static int g(int y)
+        cppverify::pre(cppverify::old(y) > 0) // expected-error {{'cppverify::old' can only be used in postconditions, loop invariants, and the checks and ghost code of a function body}}
+      { return y; }
+      static int h(int y)
+      { return cppverify::old(y); } // expected-error {{'cppverify::old' can only be used in postconditions, loop invariants, and the checks and ghost code of a function body}}
+    };
+  }
+  return x;
 }
