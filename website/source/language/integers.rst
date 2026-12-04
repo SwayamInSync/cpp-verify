@@ -166,6 +166,32 @@ attempt needs.
    Verified: set_bit_test [backend=z3]
    Verified: insert [backend=z3]
 
+Division under a quantifier
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+C++ division truncates toward zero, and the solver's rounds down, so a
+quotient is given to the solver as a case split on the signs of its operands.
+A solver finds a quantified fact again by matching its terms, and a case
+split cannot be part of such a term. For the variable of a quantifier whose
+range starts at a non-negative constant, divided by a positive constant, both
+agree, and the verifier writes ``k / 64`` and ``k % 64`` as the solver's own
+``div`` and ``mod``. A fact stated for every ``k`` in ``[0, d)`` about
+``w[k / 64]`` is then found again for the ``k`` of a later claim. A range
+that may be negative keeps the truncating form:
+
+.. code-block:: cpp
+
+   int truncates(int x)
+     cv::post(cv::forall(k, -3, 0, k / 2 >= -1 && k % 2 <= 0))
+     cv::post(cv::forall(k, 0, 7, k / 2 * 2 + k % 2 == k && k % 2 >= 0))
+   {
+     return x;
+   }
+
+.. code-block:: text
+
+   Verified: truncates [backend=z3]
+
 Mandatory C++ definedness
 -------------------------
 

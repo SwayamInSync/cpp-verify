@@ -349,6 +349,58 @@ position ``k % 64``. Without the lemma the solver would have to reason about
 the bits of a word read from memory under a quantifier, which it does not do
 in useful time.
 
+A loop is proved on words, and the statement about bits comes after it, from
+the word-level facts and a lemma. ``cv::old`` in the check names what the
+buffer held on entry:
+
+.. code-block:: cpp
+
+   typedef unsigned long long word;
+
+   constexpr bool test_bit(word w, int b) { return ((w >> b) & 1ULL) != 0; }
+   constexpr int num_words(int d) { return d / 64 + (d % 64 != 0 ? 1 : 0); }
+
+   cv::proof void test_bit_or(word a, word b, int c)
+     cv::pre(0 <= c && c < 64)
+     cv::post(test_bit(a | b, c) == (test_bit(a, c) || test_bit(b, c)))
+   {
+   }
+
+   void unite(word *s, const word *t, int d)
+     cv::pre(cv::valid(s, num_words(d)) && cv::valid(t, num_words(d)) && 0 <= d)
+     cv::modifies(s[0 : num_words(d)])
+     cv::post(cv::forall(k, 0, d,
+         test_bit(s[k / 64], k % 64) ==
+           (cv::old(test_bit(s[k / 64], k % 64)) || test_bit(t[k / 64], k % 64))))
+   {
+     int nw = num_words(d);
+     for (int i = 0; i < nw; i = i + 1)
+       cv::invariant(0 <= i && i <= nw)
+       cv::invariant(cv::forall(j, 0, i, s[j] == (cv::old(s[j]) | t[j])))
+       cv::invariant(cv::forall(j, i, nw, s[j] == cv::old(s[j])))
+       cv::modifies(s[0 : nw])
+       cv::decreases(nw - i)
+     {
+       s[i] = s[i] | t[i];
+     }
+     cv::check(cv::forall(k, 0, d,
+         test_bit(s[k / 64], k % 64) ==
+           (cv::old(test_bit(s[k / 64], k % 64)) || test_bit(t[k / 64], k % 64)))) by {
+       test_bit_or(cv::old(s[k / 64]), t[k / 64], k % 64);
+     }
+   }
+
+.. code-block:: text
+
+   Verified: test_bit_or [backend=z3]
+   Verified: unite [backend=z3]
+
+The postcondition is the checked statement, word for word. Bit ``k`` lives in
+word ``k / 64`` at position ``k % 64``; since ``k`` starts at 0, the verifier
+gives the solver its own quotient and remainder for these, which lets it find
+the checked fact again for the ``k`` of the postcondition (see
+:doc:`../../language/integers`).
+
 Records through pointers
 ------------------------
 
