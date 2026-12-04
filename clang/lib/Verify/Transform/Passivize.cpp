@@ -2404,6 +2404,18 @@ collectSafetyImpl(const VExpr *E, const FunctionMap *FnMap,
     return;
   case VExpr::SpecCall: {
     const auto *C = static_cast<const VSpecCallExpr *>(E);
+    // A choice evaluates its condition at every candidate, as the
+    // quantifier of its axiom does: the condition is checked as that
+    // quantifier's body is, at what the choice is applied to. The arguments
+    // are parts of the condition and are checked where they stand in it.
+    if (FnMap)
+      if (auto Choice = FnMap->find(C->CalleeIdentity);
+          Choice != FnMap->end() && Choice->second->IsChoice)
+        if (std::unique_ptr<VExpr> Condition =
+                choiceWitness(*Choice->second, *C)) {
+          Collect(Condition.get(), Out);
+          return;
+        }
     for (const auto &Arg : C->Args)
       Collect(Arg.get(), Out);
     if (!FnMap)
