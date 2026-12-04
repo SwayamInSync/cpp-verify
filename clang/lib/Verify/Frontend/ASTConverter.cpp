@@ -6448,8 +6448,10 @@ ASTConverter::convertChoose(const ContractChooseExpr *C) {
     abstract(Hi);
   if (EntryReadAtBinder) {
     error(CurrentFn->Name +
-          ": the condition of a cppverify::choose cannot read the entry "
-          "state at a bound variable inside cppverify::old");
+          ": the condition of a cppverify::" +
+          (C->isSetComprehension() ? "set_of" : "choose") +
+          " cannot read the entry state at a bound variable inside "
+          "cppverify::old");
     return nullptr;
   }
 
@@ -6466,9 +6468,9 @@ ASTConverter::convertChoose(const ContractChooseExpr *C) {
                       : ChoiceByCondition.end();
       It != ChoiceByCondition.end())
     return choiceApplication(C, It->second, std::move(Args), ValueType,
-                             expressionReadsHeap(Body.get()) ||
-                                 expressionReadsHeap(Lo.get()) ||
-                                 expressionReadsHeap(Hi.get()),
+                             expressionReadsHeap(Body.get(), true) ||
+                                 expressionReadsHeap(Lo.get(), true) ||
+                                 expressionReadsHeap(Hi.get(), true),
                              Loc);
 
   auto Fn = std::make_unique<VFunction>();
@@ -6481,9 +6483,11 @@ ASTConverter::convertChoose(const ContractChooseExpr *C) {
   Fn->Uninterpreted = true;
   Fn->IsChoice = true;
   Fn->Params = Params;
-  Fn->ReadsHeap = expressionReadsHeap(Body.get()) ||
-                  expressionReadsHeap(Lo.get()) ||
-                  expressionReadsHeap(Hi.get());
+  // Through the specs and choices it applies too: the choice is a function
+  // of the memory they read.
+  Fn->ReadsHeap = expressionReadsHeap(Body.get(), true) ||
+                  expressionReadsHeap(Lo.get(), true) ||
+                  expressionReadsHeap(Hi.get(), true);
   // Hilbert's choice: a witness, if there is one.
   auto mathOf = [&](std::unique_ptr<VExpr> V) -> std::unique_ptr<VExpr> {
     if (V->Ty.IntMode == VIntMode::Math)
