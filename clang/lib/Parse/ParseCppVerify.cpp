@@ -1296,6 +1296,7 @@ ExprResult Parser::ParseCppVerifyExpression() {
   case CppVerifyConstruct::Forall:
   case CppVerifyConstruct::Exists:
   case CppVerifyConstruct::Choose:
+  case CppVerifyConstruct::SetOf:
     return ParseQuantifierExpr();
   case CppVerifyConstruct::Old:
     return ParseOldExpr();
@@ -1339,13 +1340,15 @@ ExprResult Parser::ParseCppVerifyExpression() {
   }
 }
 
-/// Parse cppverify::forall(binder, [lo, hi,] body), and the same for exists
-/// and choose.
+/// Parse cppverify::forall(binder, [lo, hi,] body), and the same for exists,
+/// choose, and set_of.
 ExprResult Parser::ParseQuantifierExpr() {
   const CppVerifyConstruct C = getCppVerifyConstruct(Tok);
-  const bool IsChoose = C == CppVerifyConstruct::Choose;
+  const bool IsSetOf = C == CppVerifyConstruct::SetOf;
+  const bool IsChoose = IsSetOf || C == CppVerifyConstruct::Choose;
   const bool IsForall = C == CppVerifyConstruct::Forall;
-  const char *Keyword = IsChoose   ? "cppverify::choose"
+  const char *Keyword = IsSetOf    ? "cppverify::set_of"
+                        : IsChoose ? "cppverify::choose"
                         : IsForall ? "cppverify::forall"
                                    : "cppverify::exists";
   SourceLocation KwLoc = ConsumeCppVerify();
@@ -1428,12 +1431,18 @@ ExprResult Parser::ParseQuantifierExpr() {
   }
   SourceLocation RParenLoc = ConsumeParen();
 
+  QualType SetType;
+  if (IsSetOf) {
+    SetType = Actions.getCppVerifySetType(KwLoc);
+    if (SetType.isNull())
+      return ExprError();
+  }
   return Actions.BuildContractBinderExpr(
       IsChoose   ? Stmt::ContractChooseExprClass
       : IsForall ? Stmt::ForallExprClass
                  : Stmt::ExistsExprClass,
       KwLoc, LParenLoc, RParenLoc, BoundVar, Lo.isUsable() ? Lo.get() : nullptr,
-      Hi.isUsable() ? Hi.get() : nullptr, Body.get());
+      Hi.isUsable() ? Hi.get() : nullptr, Body.get(), SetType);
 }
 
 /// Parse cppverify::old(expr)
