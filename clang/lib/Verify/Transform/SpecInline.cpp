@@ -1572,6 +1572,18 @@ struct RecursiveSpecSite {
   std::vector<EnclosingQuantifier> Quantifiers;
 };
 
+static bool exprUsesVariable(const VExpr *E, const std::string &Name) {
+  if (!E)
+    return false;
+  if (E->K == VExpr::Var && static_cast<const VVarExpr *>(E)->Name == Name)
+    return true;
+  bool Uses = false;
+  forEachVExprChild(E, [&](const VExpr *Child) {
+    Uses = Uses || exprUsesVariable(Child, Name);
+  });
+  return Uses;
+}
+
 /// The condition of a lifted choose or set comprehension at every candidate,
 /// at the arguments of \p Call: the `exists` of a choose's axiom,
 /// `!exists(k, P) || P(result)`, or `forall k. P` for a comprehension's,
@@ -1593,9 +1605,34 @@ std::unique_ptr<VExpr> verify::choiceWitness(const VFunction &Choice,
     const auto *Eq = static_cast<const VBinOpExpr *>(Members->Body.get());
     if (Eq->Op != VBinOp::Eq)
       return nullptr;
-    VForallExpr Condition(Members->Binder, nullptr, nullptr,
-                          cloneVExpr(Eq->Rhs.get()), Axiom->Loc,
-                          Members->BinderType);
+    // A range written first guards the rest: lo <= k && k < hi && P is P at
+    // every k of [lo, hi).
+    const VExpr *Lo = nullptr, *Hi = nullptr, *Rest = Eq->Rhs.get();
+    auto binder = [&](const VExpr *E) {
+      return E->K == VExpr::Var &&
+             static_cast<const VVarExpr *>(E)->Name == Members->Binder;
+    };
+    if (Rest->K == VExpr::BinOp) {
+      const auto *And = static_cast<const VBinOpExpr *>(Rest);
+      if (And->Op == VBinOp::And && And->Lhs->K == VExpr::BinOp) {
+        const auto *Range = static_cast<const VBinOpExpr *>(And->Lhs.get());
+        if (Range->Op == VBinOp::And && Range->Lhs->K == VExpr::BinOp &&
+            Range->Rhs->K == VExpr::BinOp) {
+          const auto *Le = static_cast<const VBinOpExpr *>(Range->Lhs.get());
+          const auto *Lt = static_cast<const VBinOpExpr *>(Range->Rhs.get());
+          if (Le->Op == VBinOp::Le && Lt->Op == VBinOp::Lt &&
+              binder(Le->Rhs.get()) && binder(Lt->Lhs.get()) &&
+              !exprUsesVariable(Le->Lhs.get(), Members->Binder) &&
+              !exprUsesVariable(Lt->Rhs.get(), Members->Binder)) {
+            Lo = Le->Lhs.get();
+            Hi = Lt->Rhs.get();
+            Rest = And->Rhs.get();
+          }
+        }
+      }
+    }
+    VForallExpr Condition(Members->Binder, cloneVExpr(Lo), cloneVExpr(Hi),
+                          cloneVExpr(Rest), Axiom->Loc, Members->BinderType);
     return substParamsInExpr(&Condition, Arguments);
   }
   if (Axiom->K != VExpr::BinOp)
