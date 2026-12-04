@@ -295,7 +295,11 @@ definedness and its memory reads are checked for the whole range, as the
 body of a quantifier is; a condition that reads ``a[k]`` needs a range inside
 ``a``'s extent.
 
-Proofs about comprehensions are well supported on Z3 and cvc5. Refuting a
+The condition cannot read the entry state at ``k`` inside
+``cppverify::old``, as in ``set_of(k, 0, n, old(a[k]) != a[k])``; a
+comprehension inside ``cppverify::old`` is fine. Proofs about
+comprehensions work on Z3 and on cvc5, which settles fewer of them (of the
+bitset case study, five of twelve functions). Refuting a
 false claim needs a model of the set that the counterexample check can
 confirm: that works when the condition depends on ``k`` through
 comparisons, linear arithmetic, and reads, as above. With a remainder,
