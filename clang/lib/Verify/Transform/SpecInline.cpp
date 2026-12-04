@@ -1572,13 +1572,32 @@ struct RecursiveSpecSite {
   std::vector<EnclosingQuantifier> Quantifiers;
 };
 
-/// The `exists` of a lifted choose's axiom, `!exists(k, P) || P(result)`, at
-/// the arguments of \p Call; null if the axiom has another shape.
+/// The condition of a lifted choose or set comprehension at every candidate,
+/// at the arguments of \p Call: the `exists` of a choose's axiom,
+/// `!exists(k, P) || P(result)`, or `forall k. P` for a comprehension's,
+/// `forall k. result.contains(k) == P`; null if the axiom has another shape.
 std::unique_ptr<VExpr> verify::choiceWitness(const VFunction &Choice,
                                              const VSpecCallExpr &Call) {
   if (Choice.Postconditions.empty() || Choice.Params.size() != Call.Args.size())
     return nullptr;
   const VExpr *Axiom = Choice.Postconditions.front().get();
+  std::map<std::string, std::unique_ptr<VExpr>> Arguments;
+  for (size_t I = 0; I < Call.Args.size(); ++I)
+    Arguments[Choice.Params[I].first] = cloneVExpr(Call.Args[I].get());
+  // A set comprehension: forall k. result.contains(k) == P, whose condition
+  // at every candidate is forall k. P.
+  if (Axiom->K == VExpr::Forall) {
+    const auto *Members = static_cast<const VQuantifiedExpr *>(Axiom);
+    if (Members->Lo || Members->Hi || Members->Body->K != VExpr::BinOp)
+      return nullptr;
+    const auto *Eq = static_cast<const VBinOpExpr *>(Members->Body.get());
+    if (Eq->Op != VBinOp::Eq)
+      return nullptr;
+    VForallExpr Condition(Members->Binder, nullptr, nullptr,
+                          cloneVExpr(Eq->Rhs.get()), Axiom->Loc,
+                          Members->BinderType);
+    return substParamsInExpr(&Condition, Arguments);
+  }
   if (Axiom->K != VExpr::BinOp)
     return nullptr;
   const auto *Or = static_cast<const VBinOpExpr *>(Axiom);
@@ -1587,9 +1606,6 @@ std::unique_ptr<VExpr> verify::choiceWitness(const VFunction &Choice,
   const auto *Not = static_cast<const VUnaryOpExpr *>(Or->Lhs.get());
   if (Not->Op != VUnaryOp::Not || Not->Operand->K != VExpr::Exists)
     return nullptr;
-  std::map<std::string, std::unique_ptr<VExpr>> Arguments;
-  for (size_t I = 0; I < Call.Args.size(); ++I)
-    Arguments[Choice.Params[I].first] = cloneVExpr(Call.Args[I].get());
   return substParamsInExpr(Not->Operand.get(), Arguments);
 }
 
