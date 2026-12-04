@@ -20,6 +20,7 @@
 #include "clang/AST/ExprContract.h"
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/StmtContract.h"
+#include "clang/Sema/Lookup.h"
 #include "clang/Sema/Sema.h"
 
 using namespace clang;
@@ -168,7 +169,7 @@ public:
     return diagnoseConstruct(E, "exists") || Base::TraverseExistsExpr(E);
   }
   bool TraverseContractChooseExpr(ContractChooseExpr *E) {
-    return diagnoseConstruct(E, "choose") ||
+    return diagnoseConstruct(E, E->isSetComprehension() ? "set_of" : "choose") ||
            Base::TraverseContractChooseExpr(E);
   }
 
@@ -293,12 +294,26 @@ DeclContext *Sema::getContractBinderContext() const {
   return DC;
 }
 
+QualType Sema::getCppVerifySetType(SourceLocation Loc) {
+  LookupResult Namespace(*this, &Context.Idents.get("cppverify"), Loc,
+                         LookupNamespaceName);
+  LookupQualifiedName(Namespace, Context.getTranslationUnitDecl());
+  if (auto *NS = Namespace.getAsSingle<NamespaceDecl>()) {
+    LookupResult Set(*this, &Context.Idents.get("set"), Loc, LookupTagName);
+    LookupQualifiedName(Set, NS);
+    if (auto *RD = Set.getAsSingle<CXXRecordDecl>())
+      return Context.getCanonicalTagType(RD);
+  }
+  Diag(Loc, diag::err_contract_set_type_missing);
+  return QualType();
+}
+
 ExprResult Sema::BuildContractBinderExpr(Stmt::StmtClass Kind,
                                          SourceLocation KeywordLoc,
                                          SourceLocation LParenLoc,
                                          SourceLocation RParenLoc,
                                          VarDecl *Binder, Expr *Lo, Expr *Hi,
-                                         Expr *Body) {
+                                         Expr *Body, QualType SetType) {
   for (Expr *Bound : {Lo, Hi})
     if (Bound && !Bound->isTypeDependent() &&
         !Bound->getType()->isIntegerType()) {
@@ -312,7 +327,8 @@ ExprResult Sema::BuildContractBinderExpr(Stmt::StmtClass Kind,
   case Stmt::ContractChooseExprClass:
     return new (Context) ContractChooseExpr(KeywordLoc, LParenLoc, RParenLoc,
                                             Binder, Lo, Hi, Condition.get(),
-                                            Binder->getType());
+                                            SetType.isNull() ? Binder->getType()
+                                                             : SetType);
   case Stmt::ForallExprClass:
     return new (Context) ForallExpr(KeywordLoc, LParenLoc, RParenLoc, Binder,
                                     Lo, Hi, Condition.get(), Context.BoolTy);
