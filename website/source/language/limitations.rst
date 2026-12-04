@@ -357,8 +357,9 @@ address-taking/array decay (through such a reference too, and ``&x`` but as
 a call argument), and rvalue references remain fail-closed. A promoted object
 passed to a callee, by reference or ``&x``, keeps its lifetime: the callee
 must keep no address of it, and every field must be initialized unless the
-callee writes it before reading it. Addressable declarations inside loops and ``cppverify::old`` of local
-objects/bindings are also rejected; outer automatic locals and loop-local aliases
+callee writes it before reading it. Addressable declarations inside loops and ``cppverify::old`` of a local
+kept in memory or of a local reference are also rejected (a scalar local has
+its current value inside ``cppverify::old``); outer automatic locals and loop-local aliases
 are supported. Pointer leaves may retain abstract pointer values, but storing a
 provenance-bearing local dynamic pointer fails closed until pointer provenance is
 represented in a parallel heap.
