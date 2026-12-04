@@ -14374,6 +14374,8 @@ def err_contract_result_not_in_post : Error<
   "'cppverify::result' can only appear in a postcondition">;
 def err_contract_old_not_in_post : Error<
   "'cppverify::old' can only appear in a postcondition">;
+def err_contract_set_type_missing : Error<
+  "'cppverify::set_of' needs the type 'cppverify::set' of <cppverify.h>">;
 def err_contract_quantifier_bound_not_int : Error<
   "quantifier bound must have integer type">;
 def err_contract_quantifier_body_not_bool : Error<
