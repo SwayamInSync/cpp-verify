@@ -83,8 +83,9 @@ Conditional bindings, temporaries, reference returns, the address of a
 scalar reference, and rvalue references remain rejected. A reference to a
 record names an object in memory, as a pointer to it does (see `Records
 through pointers`_ below).
-Addressable declarations inside loops and ``cppverify::old`` of automatic locals or local
-bindings are also fail-closed; outer automatic locals and loop-local reference
+Addressable declarations inside loops and ``cppverify::old`` of a local kept in
+memory or of a local reference are also fail-closed (a scalar local has its
+current value inside ``cppverify::old``); outer automatic locals and loop-local reference
 aliases are supported.
 
 Buffers and arrays

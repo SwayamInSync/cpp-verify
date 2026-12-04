@@ -4,9 +4,8 @@
 // state, as in a postcondition: a lemma can be applied to what a buffer held
 // before the function wrote it.
 
-// A local has no value at function entry; this is reported before any
-// function is verified.
-// CHECK: error: local: cppverify::old(...) cannot refer to local variable without a function-entry state: y
+// A local has its current value inside old (old_reads_locals.cpp).
+// CHECK: warning: local: cppverify::old has no effect here: 'y' is a local variable
 
 void inc(int *p)
   cppverify::pre(cppverify::valid(p, 1) && *p < 100)
@@ -94,6 +93,7 @@ int local(int x)
   cppverify::check(cppverify::old(y) == y);
   return y;
 }
+// CHECK: Verified: local
 
 // In a function without a contract the entry would be its caller's.
 static void helper(int *p) {

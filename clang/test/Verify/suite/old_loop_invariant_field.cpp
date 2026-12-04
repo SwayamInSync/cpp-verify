@@ -1,11 +1,11 @@
 // RUN: %clang -std=c++17 -fverify-contracts -fsyntax-only %s
-// RUN: not %cpp-verify %s -- 2>&1 | FileCheck %s
+// RUN: %cpp-verify %s -- 2>&1 | FileCheck %s
 
 struct LocalRecord {
   int field;
 };
 
-int reject_old_do_local_field()
+int old_do_local_field()
   cppverify::post(cppverify::result == 2)
 {
   LocalRecord local;
@@ -16,5 +16,6 @@ int reject_old_do_local_field()
   return local.field;
 }
 
-// CHECK: error: reject_old_do_local_field: cppverify::old(...) cannot refer to local
-// CHECK-SAME: variable without a function-entry state: local
+// A local has its current value inside cppverify::old.
+// CHECK: warning: old_do_local_field: cppverify::old has no effect here: 'local' is a local variable
+// CHECK: Verified: old_do_local_field

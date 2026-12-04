@@ -43,16 +43,40 @@ static std::string integerValueString(const llvm::APSInt &Value) {
   return std::string(Buffer);
 }
 
-static const VarDecl *findOldLocalWithoutEntryState(
-    const Stmt *S, llvm::SmallPtrSetImpl<const VarDecl *> &BoundVars) {
-  if (!S)
-    return nullptr;
+/// What the operand of a cppverify::old mentions: a local variable, which has
+/// its current value there, and anything read in the entry state (memory, a
+/// parameter, a global, a call).
+struct OldOperandReads {
+  const VarDecl *Local = nullptr;
+  bool EntryState = false;
+};
 
+static void scanOldOperand(const Stmt *S,
+                           llvm::SmallPtrSetImpl<const VarDecl *> &BoundVars,
+                           OldOperandReads &Reads) {
+  if (!S)
+    return;
   if (const auto *DRE = dyn_cast<DeclRefExpr>(S)) {
-    if (const auto *VD = dyn_cast<VarDecl>(DRE->getDecl());
-        VD && VD->isLocalVarDecl() && !VD->isStaticLocal() &&
-        !BoundVars.count(VD))
-      return VD;
+    if (const auto *VD = dyn_cast<VarDecl>(DRE->getDecl())) {
+      if (BoundVars.count(VD))
+        return;
+      if (VD->isLocalVarDecl() && !VD->isStaticLocal() &&
+          !VD->getType()->isReferenceType()) {
+        if (!Reads.Local)
+          Reads.Local = VD;
+      } else {
+        Reads.EntryState = true;
+      }
+    }
+  } else if (const auto *UO = dyn_cast<UnaryOperator>(S)) {
+    if (UO->getOpcode() == UO_Deref)
+      Reads.EntryState = true;
+  } else if (const auto *ME = dyn_cast<MemberExpr>(S)) {
+    if (ME->isArrow())
+      Reads.EntryState = true;
+  } else if (isa<ArraySubscriptExpr>(S) || isa<CallExpr>(S) ||
+             isa<CXXThisExpr>(S)) {
+    Reads.EntryState = true;
   }
 
   const VarDecl *BoundVar = nullptr;
@@ -60,20 +84,13 @@ static const VarDecl *findOldLocalWithoutEntryState(
     BoundVar = Forall->getBoundVar();
   else if (const auto *Exists = dyn_cast<ExistsExpr>(S))
     BoundVar = Exists->getBoundVar();
+  else if (const auto *Choose = dyn_cast<ContractChooseExpr>(S))
+    BoundVar = Choose->getBoundVar();
   bool Inserted = BoundVar && BoundVars.insert(BoundVar).second;
-
-  for (const Stmt *Child : S->children()) {
-    if (const VarDecl *Local =
-            findOldLocalWithoutEntryState(Child, BoundVars)) {
-      if (Inserted)
-        BoundVars.erase(BoundVar);
-      return Local;
-    }
-  }
-
+  for (const Stmt *Child : S->children())
+    scanOldOperand(Child, BoundVars, Reads);
   if (Inserted)
     BoundVars.erase(BoundVar);
-  return nullptr;
 }
 
 static std::unique_ptr<VExpr> scalePointerOffset(std::unique_ptr<VExpr> Offset,
@@ -1553,6 +1570,8 @@ bool ASTConverter::ghostAssignmentAllowed(const Expr *E) const {
 
 void ASTConverter::beginInitializationTracking(const FunctionDecl *FD) {
   DeclaredValueNames.clear();
+  // The entry state of a contract names the fields of the result.
+  DeclaredValueNames.insert("result");
   LocalNames.clear();
   InitializedValues.clear();
   ReportedUninitializedValues.clear();
@@ -5259,7 +5278,10 @@ ASTConverter::automaticLocalPlace(const VarDecl *VD, SourceLocation Loc) {
     return std::nullopt;
   if (InOld) {
     error(CurrentFn->Name +
-          ": automatic local storage has no function-entry value");
+          ": a local variable kept in memory (it holds an array, or a "
+          "reference or pointer to it is taken) cannot be read inside "
+          "cppverify::old; copy the value to another local first: " +
+          VD->getNameAsString());
     return std::nullopt;
   }
   // Its initialization is the storage's, checked where it is read: a write
@@ -6038,7 +6060,9 @@ std::optional<VPlace> ASTConverter::lvaluePlace(const Expr *E) {
         (isa<ParmVarDecl>(VD) || VD->isLocalVarDecl())) {
       if (InOld && VD->isLocalVarDecl()) {
         error(CurrentFn->Name +
-              ": local reference bindings have no function-entry value");
+              ": a local reference cannot be read inside cppverify::old; "
+              "copy its value to a local first: " +
+              VD->getNameAsString());
         return std::nullopt;
       }
       requireInitialized(VD);
@@ -6341,6 +6365,7 @@ ASTConverter::convertChoose(const ContractChooseExpr *C) {
   std::vector<std::unique_ptr<VExpr>> Args;
   std::map<std::string, std::string> ParameterOf;
   std::set<std::string> Bound{Binder};
+  bool EntryReadAtBinder = false;
   std::function<void(std::unique_ptr<VExpr> &)> abstract =
       [&](std::unique_ptr<VExpr> &Slot) {
         VExpr *Node = Slot.get();
@@ -6352,6 +6377,18 @@ ASTConverter::convertChoose(const ContractChooseExpr *C) {
           Key = Var->Name;
         } else if (Node->K == VExpr::Result) {
           Key = "result";
+        }
+        if (Node->K == VExpr::Old && !EntryReadAtBinder) {
+          // The entry-state value is passed as one argument, which a read
+          // at a bound variable is not.
+          std::function<void(std::unique_ptr<VExpr> &)> scan =
+              [&](std::unique_ptr<VExpr> &Inner) {
+                if (Inner->K == VExpr::Var &&
+                    Bound.count(static_cast<VVarExpr &>(*Inner).Name))
+                  EntryReadAtBinder = true;
+                forEachVExprChildSlot(Inner.get(), scan);
+              };
+          forEachVExprChildSlot(Node, scan);
         }
         if (!Key.empty() || Node->K == VExpr::Old ||
             Node->K == VExpr::FieldAccess) {
@@ -6379,6 +6416,12 @@ ASTConverter::convertChoose(const ContractChooseExpr *C) {
     abstract(Lo);
   if (Hi)
     abstract(Hi);
+  if (EntryReadAtBinder) {
+    error(CurrentFn->Name +
+          ": the condition of a cppverify::choose cannot read the entry "
+          "state at a bound variable inside cppverify::old");
+    return nullptr;
+  }
 
   // A choose with the same condition, up to the names of its bound
   // variables, is the same choice, as Verus shares one closure function.
@@ -6991,14 +7034,6 @@ std::unique_ptr<VExpr> ASTConverter::convertExprImpl(const Expr *E) {
     }
     if (const auto *VD = dyn_cast<VarDecl>(DRE->getDecl())) {
       auto Bound = BoundValues.find(VD);
-      if (InOld && VD->isLocalVarDecl() && !VD->isStaticLocal() &&
-          Bound == BoundValues.end()) {
-        error(CurrentFn->Name +
-              ": cppverify::old(...) cannot refer to local variable without a "
-              "function-entry state: " +
-              VD->getNameAsString());
-        return nullptr;
-      }
       if ((!VD->isLocalVarDeclOrParm() || isStaticObject(VD)) &&
           Bound == BoundValues.end()) {
         VType Ty = VType::fromQualType(E->getType(), IntMode, Ctx);
@@ -7371,20 +7406,26 @@ std::unique_ptr<VExpr> ASTConverter::convertExprImpl(const Expr *E) {
     for (const auto &[Decl, Name] : BoundValues)
       if (const auto *VD = dyn_cast<VarDecl>(Decl))
         BoundVars.insert(VD);
-    if (const VarDecl *Local =
-            findOldLocalWithoutEntryState(O->getInner(), BoundVars)) {
-      error(CurrentFn->Name +
-            ": cppverify::old(...) cannot refer to local variable without a "
-            "function-entry state: " +
-            Local->getNameAsString());
-      return nullptr;
-    }
+    OldOperandReads Reads;
+    scanOldOperand(O->getInner(), BoundVars, Reads);
     bool Saved = InOld;
     InOld = true;
     auto Inner = convertExpr(O->getInner());
     InOld = Saved;
     if (!Inner)
       return nullptr;
+    // Once for a term converted twice, as the condition of a check with a
+    // proof is.
+    if (Reads.Local && !Reads.EntryState &&
+        llvm::none_of(Warnings, [&](const auto &Warning) {
+          return Warning.first == E->getExprLoc();
+        }))
+      Warnings.emplace_back(
+          E->getExprLoc(),
+          CurrentFn->Name + ": cppverify::old has no effect here: '" +
+              Reads.Local->getNameAsString() +
+              "' is a local variable, which has its current value inside "
+              "cppverify::old, and the operand reads no memory or parameter");
     VType Ty = Inner->Ty;
     return std::make_unique<VOldExpr>(std::move(Inner), Ty, E->getExprLoc());
   }

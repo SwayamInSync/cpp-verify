@@ -103,7 +103,8 @@ for verification. See :doc:`../book/part-ii/ch13-spec-and-proof-functions`.
 
 ``cppverify::old`` is valid in postconditions, in loop invariants, and in the
 ``cppverify::check`` statements and ghost code of a function body; everywhere it denotes the
-function's entry state. ``cppverify::result`` is only valid in postconditions and cannot
+function's entry state: memory and parameters are read as they were at
+entry, and a local variable has its current value (see :doc:`ghost-proofs`). ``cppverify::result`` is only valid in postconditions and cannot
 occur inside ``cppverify::old`` because a return value has no function-entry state.
 Contract arithmetic is mathematical: ``+``, ``-``, ``*``, ``/``, ``%``, and
 unary ``-`` in a contract are exact, while ``cppverify::proof`` and executable code use
