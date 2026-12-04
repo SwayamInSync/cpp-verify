@@ -169,11 +169,11 @@ that point:
 
 An operand that mentions a local and reads no memory or parameter is the
 same with and without ``cppverify::old``, which the warning says. A local
-that is kept in memory, because a reference is bound to it or it is an
-array, cannot be read inside ``cppverify::old`` (it would be read in the
+that is kept in memory, because a reference or pointer to it is taken or it
+holds an array, cannot be read inside ``cppverify::old`` (it would be read in the
 entry memory, where it does not exist), and neither can a local reference:
 copy the value to another local first. The condition of a
-``cppverify::choose`` cannot read the entry state at its own bound variable,
+``cppverify::choose`` cannot read the entry state at a bound variable,
 as in ``choose(k, 0, n, a[k] != old(a[k]))``; record the index in a ghost
 variable where it is found instead. Executable code cannot use ``cppverify::old``.
 A function without a contract that uses it is not inlined into its callers,
