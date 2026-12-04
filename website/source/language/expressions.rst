@@ -9,6 +9,8 @@ Contract expressions
 - ``cppverify::trigger(term)`` — in a quantifier body: the pattern that instantiates it
 - ``cppverify::choose(i, body)`` / ``cppverify::choose(i, lo, hi, body)`` — some integer satisfying
   ``body`` (in ``[lo, hi)``), when one exists
+- ``cppverify::set_of(i, body)`` / ``cppverify::set_of(i, lo, hi, body)`` — the set of the
+  integers for which ``body`` holds (in ``[lo, hi)``)
 - collection operations of ``<cppverify.h>`` (``s.len()``, ``s[i]``,
   ``a.contains(x)``, ``m[k]``, ...)
 
@@ -220,6 +222,86 @@ The collections of ``<cppverify.h>`` are values of mathematical integers:
 .. code-block:: text
 
    Verified: collections [backend=z3]
+
+Set comprehensions
+------------------
+
+``cppverify::set_of(k, body)`` is the set of the integers ``k`` for which
+``body`` holds, and ``cppverify::set_of(k, lo, hi, body)`` the set of those
+in ``[lo, hi)``, as Verus's ``Set::new`` and Dafny's set comprehension. It
+turns a condition into a value: a spec function can return the set a data
+structure stands for, and contracts then say what an operation does to that
+set with ``insert``, ``unite``, ``subset_of``, and ``==``:
+
+.. code-block:: cpp
+
+   cv::spec cv::set below(int n) { return cv::set_of(k, 0, n, true); }
+
+   cv::spec cv::set zeros(const int *a, int n) {
+     return cv::set_of(k, 0, n, a[k] == 0);
+   }
+
+   cv::proof void algebra(int n, int m)
+     cv::pre(0 <= n && n <= m)
+     cv::post(below(n).subset_of(below(m)))
+     cv::post(below(n).insert(n) == below(n + 1))
+   {
+   }
+
+   void clear_one(int *a, int n, int i)
+     cv::pre(cv::valid(a, n) && 0 <= i && i < n)
+     cv::modifies(a[i])
+     cv::post(zeros(a, n) == cv::old(zeros(a, n)).insert(i))
+   {
+     a[i] = 0;
+   }
+
+.. code-block:: text
+
+   Verified: algebra [backend=z3]
+   Verified: clear_one [backend=z3]
+
+A wrong claim about such sets fails with a counterexample:
+
+.. cppverify-example: fails clear_one_wrong
+
+.. code-block:: cpp
+
+   cv::spec cv::set zeros(const int *a, int n) {
+     return cv::set_of(k, 0, n, a[k] == 0);
+   }
+
+   void clear_one_wrong(int *a, int n, int i)
+     cv::pre(cv::valid(a, n) && 0 <= i && i < n)
+     cv::modifies(a[i])
+     cv::post(zeros(a, n) == cv::old(zeros(a, n)))
+   {
+     a[i] = 0;
+   }
+
+.. code-block:: text
+
+   sets.cpp:27:24: error: verification failed: clear_one_wrong [postcondition] [backend=z3] [reason=counterexample]
+      27 |   cv::post(zeros(a, n) == cv::old(zeros(a, n)))
+         |            ~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~
+
+What the verifier knows of a comprehension is its members: for every ``k``,
+the set contains ``k`` exactly if the condition holds at ``k`` (and ``k``
+lies in the range). Like a ``cppverify::choose``, it is a function of the
+values its condition mentions, the same set for the same condition and
+values, and it exists only for verification. Its condition is evaluated at
+every candidate, so in executable-function contracts and checks its C++
+definedness and its memory reads are checked for the whole range, as the
+body of a quantifier is; a condition that reads ``a[k]`` needs a range inside
+``a``'s extent.
+
+Proofs about comprehensions are well supported on Z3 and cvc5. Refuting a
+false claim needs a model of the set that the counterexample check can
+confirm: that works when the condition depends on ``k`` through
+comparisons, linear arithmetic, and reads, as above. With a remainder,
+a shift, or a division by ``k`` in the condition, a false claim (or a
+failing definedness check of the condition) may be reported ``Unresolved``
+(``counterexample.unchecked`` or ``solver.timeout``) instead of failed.
 
 ``subrange(lo, hi)`` is the half-open slice ``[lo, hi)`` and ``+`` concatenates; equal
 lengths and equal elements make two sequences equal:
