@@ -1570,6 +1570,8 @@ bool ASTConverter::ghostAssignmentAllowed(const Expr *E) const {
 
 void ASTConverter::beginInitializationTracking(const FunctionDecl *FD) {
   DeclaredValueNames.clear();
+  // The entry state of a contract names the fields of the result.
+  DeclaredValueNames.insert("result");
   LocalNames.clear();
   InitializedValues.clear();
   ReportedUninitializedValues.clear();
@@ -5276,8 +5278,9 @@ ASTConverter::automaticLocalPlace(const VarDecl *VD, SourceLocation Loc) {
     return std::nullopt;
   if (InOld) {
     error(CurrentFn->Name +
-          ": a local variable whose address is taken cannot be read inside "
-          "cppverify::old; copy it to another local first: " +
+          ": a local variable kept in memory (it holds an array, or a "
+          "reference or pointer to it is taken) cannot be read inside "
+          "cppverify::old; copy the value to another local first: " +
           VD->getNameAsString());
     return std::nullopt;
   }
@@ -6446,7 +6449,7 @@ ASTConverter::convertChoose(const ContractChooseExpr *C) {
   if (EntryReadAtBinder) {
     error(CurrentFn->Name +
           ": the condition of a cppverify::choose cannot read the entry "
-          "state at its bound variable inside cppverify::old");
+          "state at a bound variable inside cppverify::old");
     return nullptr;
   }
 
@@ -7460,19 +7463,24 @@ std::unique_ptr<VExpr> ASTConverter::convertExprImpl(const Expr *E) {
         BoundVars.insert(VD);
     OldOperandReads Reads;
     scanOldOperand(O->getInner(), BoundVars, Reads);
-    if (Reads.Local && !Reads.EntryState)
-      Warnings.emplace_back(
-          E->getExprLoc(),
-          CurrentFn->Name + ": cppverify::old has no effect here: '" +
-              Reads.Local->getNameAsString() +
-              "' is a local variable, which has its current value inside "
-              "cppverify::old, and the operand reads no memory or parameter");
     bool Saved = InOld;
     InOld = true;
     auto Inner = convertExpr(O->getInner());
     InOld = Saved;
     if (!Inner)
       return nullptr;
+    // Once for a term converted twice, as the condition of a check with a
+    // proof is.
+    if (Reads.Local && !Reads.EntryState &&
+        llvm::none_of(Warnings, [&](const auto &Warning) {
+          return Warning.first == E->getExprLoc();
+        }))
+      Warnings.emplace_back(
+          E->getExprLoc(),
+          CurrentFn->Name + ": cppverify::old has no effect here: '" +
+              Reads.Local->getNameAsString() +
+              "' is a local variable, which has its current value inside "
+              "cppverify::old, and the operand reads no memory or parameter");
     VType Ty = Inner->Ty;
     return std::make_unique<VOldExpr>(std::move(Inner), Ty, E->getExprLoc());
   }
