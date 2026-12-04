@@ -55,6 +55,17 @@ by ``cppverify::old`` and draws a warning. A ``cppverify::choose`` whose
 condition reads the entry state at a bound variable, which silently named
 another choice before, is now an error. See :doc:`language/ghost-proofs`.
 
+**Set comprehensions.** ``cppverify::set_of(k, body)`` and
+``cppverify::set_of(k, lo, hi, body)`` are the set of the integers for which
+``body`` holds, so a spec function can return the set a data structure
+stands for and contracts can say what an operation does to it:
+``view(s, nw) == cppverify::old(view(s, nw)).unite(view(t, nw))``. Before,
+a set could only be built element by element, and a view of a buffer was a
+recursive spec whose every fact needed induction. The condition of a
+comprehension, and now also of a ``cppverify::choose``, gets the memory
+checks of a quantifier's body: a read outside an extent in it was not
+reported. See :doc:`language/expressions` and :doc:`case-studies/bitset`.
+
 **Bit and word indices under a quantifier.** A fact proved for every ``k``
 about ``w[k / 64]`` and ``k % 64`` was not found again for the same
 statement later, because the quotient reached the solver as a case split on
