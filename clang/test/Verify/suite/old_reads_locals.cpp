@@ -5,11 +5,12 @@
 // entry state and a local variable has its current value, as in Dafny and
 // Verus: old(a[j]) is what a[j] held at entry, for the j of this point.
 
+// CHECK-NOT: warning: at_index
 // CHECK: warning: no_effect: cppverify::old has no effect here: 'y' is a local variable
 // CHECK: error: through_ref: a local reference cannot be read inside cppverify::old; copy its value to a local first: r
-// CHECK: error: local_array: a local variable whose address is taken cannot be read inside cppverify::old; copy it to another local first: idx
+// CHECK: error: local_array: a local variable kept in memory (it holds an array, or a reference or pointer to it is taken) cannot be read inside cppverify::old; copy the value to another local first: idx
 
-// CHECK: error: choose_old_at_binder: the condition of a cppverify::choose cannot read the entry state at its bound variable inside cppverify::old
+// CHECK: error: choose_old_at_binder: the condition of a cppverify::choose cannot read the entry state at a bound variable inside cppverify::old
 
 // CVC5: Verified: at_index
 // CVC5: verification failed: at_index_wrong
@@ -174,3 +175,74 @@ void choose_old_at_local(int *a, int n)
   cppverify::check(w == 4);
 }
 // CHECK: Verified: choose_old_at_local
+
+void choose_old_at_local_wrong(int *a, int n)
+  cppverify::pre(cppverify::valid(a, n) && 0 < n && a[0] == 4)
+  cppverify::modifies(a[0 : n])
+{
+  int j = 0;
+  a[0] = 5;
+  cppverify::ghost int w = cppverify::choose(k, 4, 6, k == cppverify::old(a[j]));
+  cppverify::check(w == 5);
+}
+// CHECK: error: verification failed: choose_old_at_local_wrong [assertion]
+
+// The invariant is about the cell of this iteration, as it was at entry.
+void invariant_wrong(int *a, int n)
+  cppverify::pre(cppverify::valid(a, n) && 0 <= n)
+  cppverify::modifies(a[0 : n])
+{
+  for (int i = 0; i < n; i = i + 1)
+    cppverify::invariant(0 <= i && i <= n)
+    cppverify::invariant(i == 0 || a[i - 1] == cppverify::old(a[i - 1]))
+    cppverify::modifies(a[0 : n])
+    cppverify::decreases(n - i)
+  {
+    a[i] = 0;
+  }
+}
+// CHECK: error: verification failed: invariant_wrong [invariant-preserved]
+
+// A local pointer keeps the object it points into.
+int pointer_difference(int *a)
+  cppverify::pre(cppverify::valid(a, 4) && a[1] == 3)
+  cppverify::modifies(a[0 : 4])
+{
+  int *q = a + 1;
+  int *r = a;
+  a[1] = 9;
+  cppverify::check(cppverify::old(q - a) == 1);
+  cppverify::check(cppverify::old(r[q - r]) == 3);
+  return 0;
+}
+// CHECK: Verified: pointer_difference
+
+// A local named like the result of a contract is still a local.
+struct Pair2 { int x; int y; };
+Pair2 local_named_result(int *a)
+  cppverify::pre(cppverify::valid(a, 4) && a[2] == 6)
+  cppverify::modifies(a[0 : 4])
+  cppverify::post(cppverify::result.x == 2)
+{
+  Pair2 result;
+  result.x = 2;
+  result.y = 0;
+  a[2] = 0;
+  cppverify::check(cppverify::old(a[result.x]) == 6);
+  return result;
+}
+// CHECK: Verified: local_named_result
+
+// A local that shadows a parameter is the local.
+int shadows_parameter(int *a, int i)
+  cppverify::pre(cppverify::valid(a, 4) && i == 3 && a[1] == 7)
+  cppverify::modifies(a[0 : 4])
+{
+  a[1] = 0;
+  {
+    int i = 1;
+    cppverify::check(cppverify::old(a[i]) == 7);
+  }
+  return 0;
+}
+// CHECK: Verified: shadows_parameter
