@@ -3658,7 +3658,7 @@ public:
           (isDeductiveBackend(Opts.Backend) ||
            Opts.Backend == BackendKind::BMC ||
            Opts.Backend == BackendKind::Lean))
-        if (auto Error = instrumentUBChecks(*Interface))
+        if (auto Error = instrumentUBChecks(*Interface, &FnMap))
           InterfaceErrors[Interface->Identity] = *Error;
       InterfaceMap[Interface->Identity] = Interface.get();
       InterfaceFunctions.push_back(std::move(Interface));
@@ -4555,7 +4555,7 @@ public:
             [&] { Run.Notes += nanosecondsSince(UnrollStart); });
         VFunction Bounded = cloneVFunction(F);
         annotatePointerOrigins(Bounded);
-        if (Opts.CheckUB && !F.TotalExpressions && instrumentUBChecks(Bounded))
+        if (Opts.CheckUB && !F.TotalExpressions && instrumentUBChecks(Bounded, &FnMap))
           return Notes;
         SpecInliner(FnMap, Bounded.SpecFuel).prepareFunction(Bounded);
         // The search explains a failure already found, so it takes one
@@ -5059,7 +5059,7 @@ public:
           } else if (Opts.CheckUB && (isDeductiveBackend(Opts.Backend) ||
                                       Opts.Backend == BackendKind::BMC ||
                                       Opts.Backend == BackendKind::Lean)) {
-            UBError = instrumentUBChecks(*PreparedFn);
+            UBError = instrumentUBChecks(*PreparedFn, &FnMap);
           } else if (usesValidMarker(*Fn))
             Diags.push_back(
                 {VerifyDiagnostic::Warning,
