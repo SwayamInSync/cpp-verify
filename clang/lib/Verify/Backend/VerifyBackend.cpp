@@ -687,6 +687,24 @@ VerifyResult VerifyBackend::verifyDirect(const ObligationModule &Module) {
   if (Result.Status == VerifyStatus::Unresolved &&
       Result.Reason == VerifyReason::None)
     Result.Reason = VerifyReason::SolverUnknown;
+  // A solver that gave up keeps its reason, which a larger limit may
+  // change; what the obligation stands for, where it has a note, is said
+  // with it, as it is when the obligation fails.
+  if (Result.Status == VerifyStatus::Unresolved &&
+      (Result.Reason == VerifyReason::SolverTimeout ||
+       Result.Reason == VerifyReason::SolverResourceLimit ||
+       Result.Reason == VerifyReason::SolverMemoryLimit ||
+       Result.Reason == VerifyReason::SolverUnknown) &&
+      !Result.ObligationId.empty())
+    for (const Obligation &Item : Module.Obligations)
+      if ((Item.Id == Result.ObligationId ||
+           Item.StableId == Result.ObligationId) &&
+          !Item.Note.empty()) {
+        // A backend made of others has their result, note included.
+        if (!llvm::StringRef(Result.Message).ends_with(Item.Note))
+          Result.Message += "; " + Item.Note;
+        break;
+      }
   if (Result.Status == VerifyStatus::BoundedSafe)
     Result.Reason = VerifyReason::IncompleteBound;
   return Result;

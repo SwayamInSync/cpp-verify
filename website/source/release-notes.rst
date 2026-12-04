@@ -53,6 +53,17 @@ out. For a quantifier's variable from a non-negative constant, a quotient
 or remainder by a positive constant is now the solver's own. See
 :doc:`language/integers`.
 
+Diagnostics
+~~~~~~~~~~~
+
+**What an obligation stands for, when the solver gives up on it.** Where a
+function reaches a construct the verifier cannot model, the verifier first
+asks the solver whether it is reached at all. When the solver timed out on
+that question, the function was ``Unresolved [solver.timeout]`` without a
+word about the construct. The reason stays, since a larger ``--timeout`` may
+settle the question, and the message now ends with the obligation's note,
+which names the construct.
+
 0.2.0
 -----
 

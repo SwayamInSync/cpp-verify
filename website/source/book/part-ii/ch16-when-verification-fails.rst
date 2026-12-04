@@ -305,7 +305,10 @@ Other results that are not counterexamples:
   induction; or prove the lemma without the spec's postcondition, or move
   the reasoning into the block.
 - ``construct.unsupported``: the failed obligation stands for a construct the
-  verifier does not model, so it says nothing about the program. The message
+  verifier does not model, so it says nothing about the program. (Where the
+  solver gives up on whether the construct is reached at all, the reason is
+  the solver's, such as ``solver.timeout``, and the message names the
+  construct after it.) The message
   names the construct, such as a pointer difference between two parameters'
   objects or a call that keeps a pointer to local storage. A function whose
   body or contract the verifier does not represent at all gets this reason
