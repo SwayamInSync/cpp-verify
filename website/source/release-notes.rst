@@ -66,6 +66,14 @@ comprehension, and now also of a ``cppverify::choose``, gets the memory
 checks of a quantifier's body: a read outside an extent in it was not
 reported. See :doc:`language/expressions` and :doc:`case-studies/bitset`.
 
+**A choice that reads memory through a spec.** A ``cppverify::choose``
+whose condition read memory only through a spec function, as
+``choose(k, 0, n, is_zero(a, k))``, or through another choose, was taken
+for a value that no write can change: after a write to ``a`` it was still
+the same choice, and a false claim about it verified. A choice now depends
+on the memory its condition reads however it reads it, and so does a set
+comprehension.
+
 **Bit and word indices under a quantifier.** A fact proved for every ``k``
 about ``w[k / 64]`` and ``k % 64`` was not found again for the same
 statement later, because the quotient reached the solver as a case split on
