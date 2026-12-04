@@ -45,6 +45,16 @@ a buffer held before a loop rewrote it. It is now accepted in
 ``cppverify::check`` and in ghost code of a function body, with the same
 meaning. See :doc:`language/ghost-proofs`.
 
+**Local variables inside old.** ``cppverify::old(a[j])`` with a local ``j``
+was an error (``cannot refer to local variable without a function-entry
+state``), so a proof could not name what a buffer held at entry at an index
+it had computed. A local now has its current value inside
+``cppverify::old``, as in Dafny and Verus, while memory and parameters are
+read in the entry state. An operand that only mentions locals is unchanged
+by ``cppverify::old`` and draws a warning. A ``cppverify::choose`` whose
+condition reads the entry state at its bound variable, which silently named
+another choice before, is now an error. See :doc:`language/ghost-proofs`.
+
 **Bit and word indices under a quantifier.** A fact proved for every ``k``
 about ``w[k / 64]`` and ``k % 64`` was not found again for the same
 statement later, because the quotient reached the solver as a case split on
