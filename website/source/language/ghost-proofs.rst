@@ -131,11 +131,51 @@ before:
    Verified: twice [backend=z3]
 
 A parameter inside ``cppverify::old`` has its entry value, whatever the body assigned
-to it since. A local variable has no value at entry and is rejected there
-(``cppverify::old(...) cannot refer to local variable without a
-function-entry state``); the variable of a quantifier or of
-``check(forall ...) by`` is not a local in that sense and may index the old
-state, as ``j`` does above. Executable code cannot use ``cppverify::old``.
+to it since. A local variable, ghost or not, did not exist at entry: inside
+``cppverify::old`` it has its current value, as in Dafny and Verus, and so
+does the variable of a quantifier or of ``check(forall ...) by``, as ``j``
+above. Only memory and parameters are read in the entry state, so
+``cppverify::old(a[j])`` is what ``a[j]`` held at entry, for the ``j`` of
+that point:
+
+.. code-block:: cpp
+
+   int bump_at(int *a, int n, int i)
+     cv::pre(cv::valid(a, n) && 0 <= i && i < n && a[i] < 100)
+     cv::modifies(a[0 : n])
+   {
+     int j = i;
+     a[j] = a[j] + 1;
+     cv::check(a[j] == cv::old(a[j]) + 1);
+     return a[j];
+   }
+
+   int no_effect(int x)
+     cv::pre(x < 100)
+   {
+     int y = x;
+     y = y + 1;
+     cv::check(cv::old(y) == y);
+     return y;
+   }
+
+.. code-block:: text
+
+   old_local.cpp:18:13: warning: no_effect: cppverify::old has no effect here: 'y' is a local variable, which has its current value inside cppverify::old, and the operand reads no memory or parameter
+      18 |   cv::check(cv::old(y) == y);
+         |             ^
+   Verified: bump_at [backend=z3]
+   Verified: no_effect [backend=z3]
+
+An operand that mentions a local and reads no memory or parameter is the
+same with and without ``cppverify::old``, which the warning says. A local
+that is kept in memory, because a reference is bound to it or it is an
+array, cannot be read inside ``cppverify::old`` (it would be read in the
+entry memory, where it does not exist), and neither can a local reference:
+copy the value to another local first. The condition of a
+``cppverify::choose`` cannot read the entry state at its own bound variable,
+as in ``choose(k, 0, n, a[k] != old(a[k]))``; record the index in a ghost
+variable where it is found instead. Executable code cannot use ``cppverify::old``.
 A function without a contract that uses it is not inlined into its callers,
 since the entry would be the caller's; give it a contract.
 
