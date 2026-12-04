@@ -604,9 +604,11 @@ full SMT dumps. Layer 3 now provides deterministic obligation IDs and raw
 source encodings from the exact canonical module solved by the backend.
 Hard quantified recursive/heap formulas can still leave decidable fragments and
 return ``unknown``. The default ``--int-encoding=auto`` encodes a query that
-needs the bits of a non-constant operand with bit-vectors, so bit-level code
-combined with quantified 64-bit heap reasoning can remain slow under every
-encoding.
+needs the bits of a non-constant operand with bit-vectors, after an attempt
+that proves what does not depend on the bits (see :doc:`integers`). A claim
+about the bits of words in memory under a quantifier is outside that attempt
+and can remain slow under every encoding; state the bit fact as a lemma over
+plain values.
 
 Important missing optimizations and tactics are:
 

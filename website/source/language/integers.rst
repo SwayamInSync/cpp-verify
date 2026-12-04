@@ -78,6 +78,94 @@ proof; the solver's speed differs, though, and a query one mode settles may
 stay ``Unresolved`` within the timeout in another. Counterexample values are
 the solver's choice and may differ between modes.
 
+Bit operations with memory and quantifiers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Solvers are slow where bit-vectors meet integers, and a loop over the words of
+a buffer has both: addresses and the loop's quantified invariant are integers,
+the words are combined bit by bit. Under ``auto`` and ``integer``, a query with
+a bit operation on a non-constant operand is therefore first tried with each
+such operation as a function the solver knows only a few facts about:
+
+- equal operands give equal results;
+- the result is a value of the operation's type;
+- ``a & b``, ``a | b``, and ``a ^ b`` do not depend on the order of their
+  operands, and ``a & a``, ``a | a``, ``a ^ a``, and a zero operand are
+  simplified;
+- of unsigned operands, ``a & b`` is at most each operand, ``a | b`` is at
+  least each, and ``a >> k`` is at most ``a``.
+
+All of these are true of the real operations, so a proof found this way is a
+proof. It is the proof a loop needs: the invariant says a word is ``old | t``,
+the body stores ``old | t``, and nothing about the bits is asked.
+
+.. code-block:: cpp
+
+   void unite(unsigned long long *s, const unsigned long long *t, int nw)
+     cv::pre(cv::valid(s, nw) && cv::valid(t, nw) && 0 <= nw)
+     cv::modifies(s[0 : nw])
+     cv::post(cv::forall(j, 0, nw, s[j] == (cv::old(s[j]) | t[j])))
+   {
+     for (int i = 0; i < nw; i = i + 1)
+       cv::invariant(0 <= i && i <= nw)
+       cv::invariant(cv::forall(j, 0, i, s[j] == (cv::old(s[j]) | t[j])))
+       cv::invariant(cv::forall(j, i, nw, s[j] == cv::old(s[j])))
+       cv::modifies(s[0 : nw])
+       cv::decreases(nw - i)
+     {
+       s[i] = s[i] | t[i];
+     }
+   }
+
+.. code-block:: text
+
+   Verified: unite [backend=z3]
+
+The attempt never reports a failure: what it does not prove is decided by the
+exact encoding the mode selects, as before, and a counterexample always comes
+from that. The attempt takes up to a quarter of the query's time and of
+``--solver-rlimit`` (7.5 seconds when neither limit is set), and the exact
+encoding has what is left of the time. A query that
+``--int-encoding=bitvector`` puts on bit-vectors is not tried this way; where
+the verifier retries an unresolved one on integers, the retry is.
+
+A claim about the bits themselves, such as that setting bit ``b`` changes no
+other bit, does not follow from those facts. State it as a
+``cppverify::proof`` function over plain values: a query without memory is
+decided on bit-vectors, quickly. Where the lemma is used, its statement and
+the code name the same operations on the same operands, which is all the
+attempt needs.
+
+.. code-block:: cpp
+
+   constexpr bool test_bit(unsigned long long w, int b) { return ((w >> b) & 1ULL) != 0; }
+   constexpr unsigned long long set_bit(unsigned long long w, int b) { return w | (1ULL << b); }
+
+   cv::proof void set_bit_test(unsigned long long x, int b, int c)
+     cv::pre(0 <= b && b < 64 && 0 <= c && c < 64)
+     cv::post(test_bit(set_bit(x, b), c) == (c == b || test_bit(x, c)))
+   {
+   }
+
+   void insert(unsigned long long *w, int d, int n)
+     cv::pre(cv::valid(w, d / 64 + 1) && 0 <= n && n < d)
+     cv::modifies(w[n / 64])
+     cv::post(cv::forall(k, 0, d,
+         test_bit(w[k / 64], k % 64) == (k == n || cv::old(test_bit(w[k / 64], k % 64)))))
+   {
+     unsigned long long before = w[n / 64];
+     cv::check(cv::forall(c, 0, 64,
+         test_bit(set_bit(before, n % 64), c) == (c == n % 64 || test_bit(before, c)))) by {
+       set_bit_test(before, n % 64, c);
+     }
+     w[n / 64] = set_bit(before, n % 64);
+   }
+
+.. code-block:: text
+
+   Verified: set_bit_test [backend=z3]
+   Verified: insert [backend=z3]
+
 Mandatory C++ definedness
 -------------------------
 

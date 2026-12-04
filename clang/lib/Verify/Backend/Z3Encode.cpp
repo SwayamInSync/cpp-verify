@@ -586,6 +586,69 @@ z3::expr Z3Encoder::machineBits(z3::expr Value, const LogicSort &Sort) {
   return Bits;
 }
 
+/// Sound for proofs only: each function stands for the operation on the
+/// operands' bit patterns, and the facts hold of it.
+z3::expr Z3Encoder::opaqueBitOperation(VCExpr::Kind K, z3::expr L, z3::expr R,
+                                       const LogicSort &Sort) {
+  UsedBitLevelOperation = true;
+  const unsigned Width = Sort.BitWidth;
+  const bool Signed = isSignedSort(Sort);
+  const bool Symmetric =
+      K == VCExpr::BitAnd || K == VCExpr::BitOr || K == VCExpr::BitXor;
+  if (Symmetric) {
+    if (L.id() == R.id())
+      return K == VCExpr::BitXor ? Ctx.int_val(0) : reduce(L, Sort);
+    for (auto [Value, Other] : {std::pair{L, R}, std::pair{R, L}}) {
+      std::string Numeral;
+      if (Other.is_numeral(Numeral) && Numeral == "0")
+        return K == VCExpr::BitAnd ? Other : reduce(Value, Sort);
+    }
+  }
+  const std::tuple<int, unsigned, bool> Key{static_cast<int>(K), Width, Signed};
+  auto Found = OpaqueBitFunctions.find(Key);
+  if (Found == OpaqueBitFunctions.end()) {
+    const char *Operation = K == VCExpr::BitAnd   ? "and"
+                            : K == VCExpr::BitOr  ? "or"
+                            : K == VCExpr::BitXor ? "xor"
+                            : K == VCExpr::Shl    ? "shl"
+                                                  : "shr";
+    const std::string Name = std::string("cppverify.") + Operation +
+                             (Signed ? "_s" : "_u") + std::to_string(Width);
+    z3::func_decl F = Ctx.function(Name.c_str(), Ctx.int_sort(), Ctx.int_sort(),
+                                   Ctx.int_sort());
+    Found = OpaqueBitFunctions.emplace(Key, F).first;
+    z3::expr X = Ctx.int_const("bits!x");
+    z3::expr Y = Ctx.int_const("bits!y");
+    z3::expr Result = F(X, Y);
+    z3::expr Facts = inRange(Result, Sort);
+    if (Symmetric)
+      Facts = Facts && Result == F(Y, X);
+    if (!Signed) {
+      if (K == VCExpr::BitAnd)
+        Facts = Facts && z3::implies(inRange(X, Sort), Result <= X);
+      if (K == VCExpr::BitOr)
+        Facts = Facts && z3::implies(inRange(X, Sort), Result >= X);
+      if (K == VCExpr::Shr)
+        Facts = Facts && z3::implies(inRange(X, Sort), Result <= X);
+    }
+    Z3_ast Term = Result;
+    Z3_pattern Pattern = Z3_mk_pattern(Ctx, 1, &Term);
+    Ctx.check_error();
+    Z3_app Binders[2] = {X, Y};
+    z3::expr Forall(
+        Ctx, Z3_mk_quantifier_const_ex(Ctx, true, 0,
+                                       Z3_mk_string_symbol(Ctx, "fact!bits"),
+                                       Z3_mk_string_symbol(Ctx, ""), 2, Binders,
+                                       1, &Pattern, 0, nullptr, Facts));
+    Ctx.check_error();
+    BitDefinitions.push_back(Forall);
+    // A function first met after the goal was given to the solver.
+    if (BitDefinitionsLoaded)
+      Solver.add(Forall);
+  }
+  return Found->second(L, R);
+}
+
 /// Integer mode needs the source logic sort to know how a value's bits read.
 z3::expr Z3Encoder::coerce(z3::expr E, const LogicSort &Source,
                            const LogicSort &Target, bool IsSigned) {
@@ -635,6 +698,8 @@ z3::expr Z3Encoder::integerArithOp(const VCExpr *E, z3::expr L, z3::expr R) {
   // The left operand's bits are named first, whatever the compiler's order of
   // argument evaluation.
   auto bitwise = [&](auto Combine) {
+    if (OpaqueBits && !(L.is_numeral() && R.is_numeral()))
+      return opaqueBitOperation(E->K, L, R, Sort);
     z3::expr Left = toBits(L, Sort);
     z3::expr Right = toBits(R, RightSort);
     return fromBits(Combine(Left, Right));
@@ -700,6 +765,8 @@ z3::expr Z3Encoder::integerArithOp(const VCExpr *E, z3::expr L, z3::expr R) {
   case VCExpr::Shr: {
     std::optional<llvm::APInt> Amount = constantAmount();
     if (!Amount) {
+      if (OpaqueBits)
+        return opaqueBitOperation(E->K, L, R, Sort);
       z3::expr Bits = toBits(L, Sort);
       z3::expr Count = toBits(R, RightSort);
       if (E->K == VCExpr::Shl)
@@ -1778,6 +1845,7 @@ std::optional<z3::expr> Z3Encoder::encodeModule(const ObligationModule &Module,
                        ? MachineIntegerEncoding::BitVector
                        : MachineIntegerEncoding::Integer;
   std::optional<z3::expr> Encoded = encodeModuleAs(Module, Query, Result);
+  BitLevelQuery = UsedBitLevelOperation;
   if (!Encoded || IntegerEncoding != MachineIntegerEncoding::Auto ||
       !UsedBitLevelOperation)
     return Encoded;
@@ -2005,6 +2073,8 @@ Z3Encoder::encodeModuleAs(const ObligationModule &Module,
   BinderNames.clear();
   BitShadows.clear();
   BitDefinitions.clear();
+  OpaqueBitFunctions.clear();
+  BitDefinitionsLoaded = false;
   CollectionAxioms.clear();
   IndexedTerms.clear();
   SplitExtracts.clear();
@@ -2887,6 +2957,8 @@ std::optional<VerifyResult> Z3Encoder::verifyNatively(
   Z3Encoder Native;
   Native.NativeRecursion = true;
   Native.ProofOnly = ProofOnly;
+  Native.AttemptOpaqueBits = false;
+  Native.OpaqueBits = OpaqueBits;
   Native.setIntegerEncoding(IntegerEncoding);
   Native.setResourceLimit(ResourceLimit);
   Native.setCertifyTimeoutMs(CertifyTimeoutMs);
@@ -3363,6 +3435,29 @@ VerifyResult Z3Encoder::verifyModule(const ObligationModule &Module,
   return withAPIError(decideModule(Module, Query, TraceEventCount));
 }
 
+/// A quarter of the query's limits, and of the default timeout when the
+/// query has neither a timeout nor a resource limit.
+std::optional<VerifyResult>
+Z3Encoder::proveWithOpaqueBits(const ObligationModule &Module,
+                               const LogicExpr *Query,
+                               std::optional<uint64_t> TraceEventCount) {
+  Z3Encoder Opaque;
+  Opaque.setIntegerEncoding(MachineIntegerEncoding::Integer);
+  Opaque.OpaqueBits = true;
+  Opaque.setProofOnly(true);
+  Opaque.setSequenceFacts(SequenceFacts);
+  Opaque.setResourceLimit(opaqueBitsResourceLimit());
+  Opaque.setCertifyTimeoutMs(CertifyTimeoutMs);
+  Opaque.setTimeoutMs(TimeoutMs > 0       ? std::max(TimeoutMs / 4, 1U)
+                      : ResourceLimit > 0 ? 0
+                                          : DefaultOpaqueBitsMs);
+  PassScope Scope(*this, Opaque);
+  VerifyResult Result = Opaque.verifyModule(Module, Query, TraceEventCount);
+  if (Result.Status != VerifyStatus::Verified)
+    return std::nullopt;
+  return Result;
+}
+
 VerifyResult Z3Encoder::decideModule(const ObligationModule &Module,
                                      const LogicExpr *Query,
                                      std::optional<uint64_t> TraceEventCount) {
@@ -3379,9 +3474,25 @@ VerifyResult Z3Encoder::decideModule(const ObligationModule &Module,
   auto EncodedGoal = encodeModule(Module, Query, Out);
   if (!EncodedGoal)
     return Out;
+  // Only the integer encoding asks for bits, so a query forced onto
+  // bit-vectors is not tried this way.
+  if (AttemptOpaqueBits && !OpaqueBits && BitLevelQuery) {
+    if (std::optional<VerifyResult> Proved =
+            proveWithOpaqueBits(Module, Query, TraceEventCount))
+      return std::move(*Proved);
+    // The attempt's time is the query's: what is left decides it exactly.
+    if (TimeoutMs > 0) {
+      const auto Left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            QueryStart + std::chrono::milliseconds(TimeoutMs) -
+                            std::chrono::steady_clock::now())
+                            .count();
+      TimeoutMs = static_cast<unsigned>(std::max<long long>(Left, 1));
+    }
+  }
   Solver.add(*EncodedGoal);
   for (const z3::expr &Definition : BitDefinitions)
     Solver.add(Definition);
+  BitDefinitionsLoaded = true;
   const LogicExpr &Asked = Query ? *Query : *Module.CounterexampleQuery;
   if (!NativeRecursion) {
     // Applications at closed arguments are computed, not searched for.
@@ -3411,6 +3522,7 @@ VerifyResult Z3Encoder::decideModule(const ObligationModule &Module,
     Integers.setIntegerEncoding(MachineIntegerEncoding::Integer);
     Integers.setResourceLimit(ResourceLimit);
     Integers.setCertifyTimeoutMs(CertifyTimeoutMs);
+    Integers.AttemptOpaqueBits = false;
     PassScope Scope(*this, Integers);
     Integers.setProofOnly(ProofOnly);
     if (TimeoutMs > 0) {

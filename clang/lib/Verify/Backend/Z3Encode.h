@@ -49,6 +49,31 @@ class Z3Encoder {
   std::map<std::tuple<unsigned, unsigned, bool>, z3::expr> BitShadows;
   std::vector<z3::expr> BitDefinitions;
   bool DefineBitShadows = false;
+  /// Bit-level operations on non-constant operands are uninterpreted integer
+  /// functions with facts every such operation satisfies, so a proof holds
+  /// and a model means nothing.
+  bool OpaqueBits = false;
+  /// Whether a query with bit-level operations is first tried with them
+  /// opaque; a pass of another query's attempt is not.
+  bool AttemptOpaqueBits = true;
+  /// The integer encoding of the query needed a non-constant operand's bits.
+  bool BitLevelQuery = false;
+  /// The attempt's time when the query has neither a timeout nor a resource
+  /// limit.
+  static constexpr unsigned DefaultOpaqueBitsMs = 7500;
+  /// The attempt's share of the query's resource limit.
+  unsigned opaqueBitsResourceLimit() const {
+    return ResourceLimit > 0 ? std::max(ResourceLimit / 4, 1U) : 0;
+  }
+  /// The goal and BitDefinitions are in the solver: a later fact is added
+  /// where it is made.
+  bool BitDefinitionsLoaded = false;
+  std::map<std::tuple<int, unsigned, bool>, z3::func_decl> OpaqueBitFunctions;
+  z3::expr opaqueBitOperation(VCExpr::Kind K, z3::expr L, z3::expr R,
+                              const LogicSort &Sort);
+  std::optional<VerifyResult>
+  proveWithOpaqueBits(const ObligationModule &Module, const LogicExpr *Query,
+                      std::optional<uint64_t> TraceEventCount);
   /// Set when a non-constant operand's bits are needed; Auto then switches.
   bool UsedBitLevelOperation = false;
   bool EncodingFailed = false;

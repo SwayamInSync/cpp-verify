@@ -263,6 +263,92 @@ array. A string literal is such a table of its characters:
 
    Verified: digit_at [backend=z3]
 
+Words of bits
+-------------
+
+A bitset keeps one bit per element in a buffer of 64-bit words. Its loops
+combine whole words, and what they establish is a statement about words:
+
+.. code-block:: cpp
+
+   typedef unsigned long long word;
+
+   bool is_subset(const word *s, const word *t, int nw)
+     cv::pre(cv::valid(s, nw) && cv::valid(t, nw) && 0 <= nw)
+     cv::post(cv::result == cv::forall(j, 0, nw, (s[j] & ~t[j]) == 0))
+   {
+     for (int i = 0; i < nw; i = i + 1)
+       cv::invariant(0 <= i && i <= nw)
+       cv::invariant(cv::forall(j, 0, i, (s[j] & ~t[j]) == 0))
+       cv::decreases(nw - i)
+     {
+       if ((s[i] & ~t[i]) != 0)
+         return false;
+     }
+     return true;
+   }
+
+.. code-block:: text
+
+   Verified: is_subset [backend=z3]
+
+The invariant and the test in the body apply ``&`` to the same two words, and
+that is the whole proof: no step looks inside a word. The verifier tries such
+a query that way first, with ``&`` as a function it knows only by a few true
+facts, before it hands the solver the bits (see
+:doc:`../../language/integers`).
+
+A statement about single bits needs a fact about bits, and that fact is a
+lemma. Write it as a ``cv::proof`` function over plain values, where the
+solver decides it on bit-vectors, and call it where the word is changed:
+
+.. code-block:: cpp
+
+   typedef unsigned long long word;
+
+   constexpr bool test_bit(word w, int b) { return ((w >> b) & 1ULL) != 0; }
+   constexpr word set_bit(word w, int b) { return w | (1ULL << b); }
+
+   cv::proof void set_bit_test(word x, int b, int c)
+     cv::pre(0 <= b && b < 64 && 0 <= c && c < 64)
+     cv::post(test_bit(set_bit(x, b), c) == (c == b || test_bit(x, c)))
+   {
+   }
+
+   bool contains(const word *w, int d, int n)
+     cv::pre(cv::valid(w, d / 64 + 1) && 0 <= n && n < d)
+     cv::post(cv::result == test_bit(w[n / 64], n % 64))
+   {
+     return ((w[n / 64] >> (n % 64)) & 1ULL) != 0;
+   }
+
+   void insert(word *w, int d, int n)
+     cv::pre(cv::valid(w, d / 64 + 1) && 0 <= n && n < d)
+     cv::modifies(w[n / 64])
+     cv::post(cv::forall(k, 0, d,
+         test_bit(w[k / 64], k % 64) == (k == n || cv::old(test_bit(w[k / 64], k % 64)))))
+   {
+     word before = w[n / 64];
+     cv::check(cv::forall(c, 0, 64,
+         test_bit(set_bit(before, n % 64), c) == (c == n % 64 || test_bit(before, c)))) by {
+       set_bit_test(before, n % 64, c);
+     }
+     w[n / 64] = set_bit(before, n % 64);
+   }
+
+.. code-block:: text
+
+   Verified: set_bit_test [backend=z3]
+   Verified: contains [backend=z3]
+   Verified: insert [backend=z3]
+
+``insert`` says that bit ``n`` is set and every other bit of the set is as it
+was. The ``cv::check`` states the lemma for all 64 positions of the one word
+that changes; the postcondition then follows for each ``k`` by looking up
+position ``k % 64``. Without the lemma the solver would have to reason about
+the bits of a word read from memory under a quantifier, which it does not do
+in useful time.
+
 Records through pointers
 ------------------------
 

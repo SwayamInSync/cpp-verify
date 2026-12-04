@@ -47,6 +47,9 @@ constexpr uint64_t MaxModelOutputBytes = 16 * 1024 * 1024;
 /// Least time cvc5 gets for refinement rounds, and how many of them may only
 /// search among hidden functions' values.
 constexpr unsigned RefinementShareMs = 2000;
+/// The time of the attempt with opaque bit-level operations when the query
+/// has neither a timeout nor a resource limit.
+constexpr unsigned OpaqueBitsMs = 7500;
 constexpr unsigned HiddenSearchRounds = 32;
 
 std::string outputLimitText(uint64_t Bytes) {
@@ -115,6 +118,8 @@ class SMTLibEncoder {
   /// queries are better off without.
   bool UsesConstantArrays = false;
   std::set<std::string> SetOperations;
+  /// The opaque bit-level functions in use, each with the facts about it.
+  std::map<std::string, std::string> OpaqueBitFunctions;
   bool UsedBitLevelOperation = false;
   bool Failed = false;
   std::string Error;
@@ -488,6 +493,56 @@ class SMTLibEncoder {
            " (- " + Magnitude + ")))";
   }
 
+  /// Sound for proofs only: each function stands for the operation on the
+  /// operands' bit patterns, and the facts hold of it.
+  std::string opaqueBitOperation(const LogicExpr *Expr, llvm::StringRef Left,
+                                 llvm::StringRef Right) {
+    UsedBitLevelOperation = true;
+    UsesQuantifiers = true;
+    const LogicSort &Sort = Expr->Children[0]->Sort;
+    const unsigned Width = Sort.BitWidth;
+    const bool Signed = isSignedSort(Sort);
+    const LogicExpr::Kind K = Expr->K;
+    const bool Symmetric = K == LogicExpr::BitAnd || K == LogicExpr::BitOr ||
+                           K == LogicExpr::BitXor;
+    if (Symmetric) {
+      if (Left == Right)
+        return K == LogicExpr::BitXor ? "0" : reduce(Left, Sort);
+      for (auto [Zero, Value] : {std::pair{1u, Left}, std::pair{0u, Right}})
+        if (std::optional<llvm::APInt> Bits =
+                machineConstant(Expr->Children[Zero].get());
+            Bits && Bits->isZero())
+          return K == LogicExpr::BitAnd ? "0" : reduce(Value, Sort);
+    }
+    const char *Operation = K == LogicExpr::BitAnd   ? "and"
+                            : K == LogicExpr::BitOr  ? "or"
+                            : K == LogicExpr::BitXor ? "xor"
+                            : K == LogicExpr::Shl    ? "shl"
+                                                     : "shr";
+    const std::string Name = std::string("cppverify.") + Operation +
+                             (Signed ? "_s" : "_u") + std::to_string(Width);
+    if (!OpaqueBitFunctions.count(Name)) {
+      const std::string Lo =
+          Signed ? "(- " + decimalPowerOfTwo(Width - 1) + ")" : "0";
+      const std::string Hi = decimalPowerOfTwo(Signed ? Width - 1 : Width);
+      auto inRange = [&](llvm::StringRef Value) {
+        return "(and (>= " + Value.str() + " " + Lo + ") (< " + Value.str() +
+               " " + Hi + "))";
+      };
+      const std::string Result = "(" + Name + " x y)";
+      std::string Facts = inRange(Result);
+      if (Symmetric)
+        Facts += " (= " + Result + " (" + Name + " y x))";
+      if (!Signed && K != LogicExpr::BitXor && K != LogicExpr::Shl)
+        Facts += " (=> " + inRange("x") + " (" +
+                 (K == LogicExpr::BitOr ? ">=" : "<=") + " " + Result + " x))";
+      OpaqueBitFunctions.emplace(Name,
+                                 "(assert (forall ((x Int) (y Int)) (! (and " +
+                                     Facts + ") :pattern (" + Result + "))))");
+    }
+    return "(" + Name + " " + Left.str() + " " + Right.str() + ")";
+  }
+
   std::string integerArithmetic(const LogicExpr *Expr, llvm::StringRef Left,
                                 llvm::StringRef Right) {
     if (std::optional<llvm::APInt> Bits = machineConstant(Expr))
@@ -555,19 +610,27 @@ class SMTLibEncoder {
           return "(mod " + Value.str() + " " +
                  decimalPowerOfTwo((Wide + 1).logBase2()) + ")";
       }
+      if (OpaqueBits)
+        return opaqueBitOperation(Expr, Left, Right);
       return fromBits("(bvand " + toBits(0, Left) + " " + toBits(1, Right) +
                       ")");
     }
     case LogicExpr::BitOr:
+      if (OpaqueBits)
+        return opaqueBitOperation(Expr, Left, Right);
       return fromBits("(bvor " + toBits(0, Left) + " " + toBits(1, Right) +
                       ")");
     case LogicExpr::BitXor:
+      if (OpaqueBits)
+        return opaqueBitOperation(Expr, Left, Right);
       return fromBits("(bvxor " + toBits(0, Left) + " " + toBits(1, Right) +
                       ")");
     case LogicExpr::Shl:
     case LogicExpr::Shr: {
       std::optional<llvm::APInt> Amount = literal(1);
       if (!Amount) {
+        if (OpaqueBits)
+          return opaqueBitOperation(Expr, Left, Right);
         const char *Op = Expr->K == LogicExpr::Shl ? "bvshl"
                          : Signed                  ? "bvashr"
                                                    : "bvlshr";
@@ -1366,6 +1429,10 @@ public:
       : Module(Module), Encoding(Encoding) {}
 
   bool usedBitLevelOperation() const { return UsedBitLevelOperation; }
+  /// Bit-level operations on non-constant operands are uninterpreted integer
+  /// functions with facts every such operation satisfies, so an unsat is a
+  /// proof and a model means nothing.
+  bool OpaqueBits = false;
   std::vector<DefinitionInstance> Instances;
   /// Quantifiers whose range, and applications whose integer arguments, the
   /// solver is asked to keep small.
@@ -1470,6 +1537,8 @@ public:
           << Name << " a b) k) " << Cell << ") :pattern ((select (" << Name
           << " a b) k)))))\n";
     }
+    for (const auto &[Name, Facts] : OpaqueBitFunctions)
+      Out << "(declare-fun " << Name << " (Int Int) Int)\n" << Facts << "\n";
     for (const auto &[Name, VariableSort] : FreeVariables)
       Out << "(declare-fun " << smtSymbol("v_", Name) << " () "
           << sort(VariableSort) << ")\n";
@@ -2678,7 +2747,7 @@ VerifyResult
 CVC5VerifyBackend::verifyQuery(const ObligationModule &Module,
                                const LogicExpr *Query,
                                std::optional<unsigned> BudgetMs) const {
-  const unsigned TimeoutMs = withinDeadline(
+  unsigned TimeoutMs = withinDeadline(
       BudgetMs ? *BudgetMs
                : moduleTimeoutMs(Module, this->TimeoutMs, CollectionTimeoutMs),
       Deadline);
@@ -2756,6 +2825,50 @@ CVC5VerifyBackend::verifyQuery(const ObligationModule &Module,
   // Applications at closed arguments are computed, not searched for.
   Instances = closedApplicationInstances(
       Module, *Query, checkLimits(), DefinitionRefinement::MaxInstances);
+  // A query over bit-level operations is first tried with them opaque,
+  // which proves what follows from congruence without the bit-vector theory.
+  // The attempt has a quarter of the query's limits, and what is left
+  // decides the query exactly.
+  if (IntegerEncoding != MachineIntegerEncoding::BitVector) {
+    SMTLibEncoder Opaque(Module, MachineIntegerEncoding::Integer);
+    Opaque.OpaqueBits = true;
+    Opaque.Instances = Instances;
+    llvm::Expected<std::string> Script = Opaque.run(Query);
+    if (!Script) {
+      llvm::consumeError(Script.takeError());
+    } else if (Opaque.usedBitLevelOperation()) {
+      const unsigned Budget = TimeoutMs != 0       ? std::max(TimeoutMs / 4, 1U)
+                              : ResourceLimit != 0 ? 0
+                                                   : OpaqueBitsMs;
+      const unsigned Resources =
+          ResourceLimit != 0 ? std::max(ResourceLimit / 4, 1U) : 0;
+      QueryDump Dump;
+      if (queryDumpEnabled()) {
+        std::string Options;
+        for (const auto &[Name, Value] : cvc5Options(Budget, Resources))
+          Options += "(set-option :" + Name + " " +
+                     (Value.empty() ? "true" : Value) + ")\n";
+        Dump.start(&Module, Query, "cvc5", "at " + SolverPath, Options,
+                   *Script);
+      }
+      SolverRun Run = runCVC5(SolverPath, *Script, Budget, Resources,
+                              MemoryLimitMB, &Cancelled);
+      Dump.finish(
+          Run.Output
+              ? llvm::StringRef(*Run.Output).split('\n').first.trim().str()
+              : "no answer (" + Run.Failure.Message + ")");
+      if (Run.Output && llvm::StringRef(*Run.Output).trim() == "unsat") {
+        Result.Status = VerifyStatus::Verified;
+        return Result;
+      }
+      if (TimeoutMs != 0) {
+        const auto Left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              *QueryDeadline - std::chrono::steady_clock::now())
+                              .count();
+        TimeoutMs = static_cast<unsigned>(std::max<long long>(Left, 1));
+      }
+    }
+  }
   // cvc5 has only instances to refine with; they get a share of the budget.
   const auto Deadline =
       Start + std::chrono::milliseconds(
