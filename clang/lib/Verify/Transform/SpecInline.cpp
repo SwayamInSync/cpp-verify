@@ -1572,13 +1572,69 @@ struct RecursiveSpecSite {
   std::vector<EnclosingQuantifier> Quantifiers;
 };
 
-/// The `exists` of a lifted choose's axiom, `!exists(k, P) || P(result)`, at
-/// the arguments of \p Call; null if the axiom has another shape.
+static bool exprUsesVariable(const VExpr *E, const std::string &Name) {
+  if (!E)
+    return false;
+  if (E->K == VExpr::Var && static_cast<const VVarExpr *>(E)->Name == Name)
+    return true;
+  bool Uses = false;
+  forEachVExprChild(E, [&](const VExpr *Child) {
+    Uses = Uses || exprUsesVariable(Child, Name);
+  });
+  return Uses;
+}
+
+/// The condition of a lifted choose or set comprehension at every candidate,
+/// at the arguments of \p Call: the `exists` of a choose's axiom,
+/// `!exists(k, P) || P(result)`, or `forall k. P` for a comprehension's,
+/// `forall k. result.contains(k) == P`; null if the axiom has another shape.
 std::unique_ptr<VExpr> verify::choiceWitness(const VFunction &Choice,
                                              const VSpecCallExpr &Call) {
   if (Choice.Postconditions.empty() || Choice.Params.size() != Call.Args.size())
     return nullptr;
   const VExpr *Axiom = Choice.Postconditions.front().get();
+  std::map<std::string, std::unique_ptr<VExpr>> Arguments;
+  for (size_t I = 0; I < Call.Args.size(); ++I)
+    Arguments[Choice.Params[I].first] = cloneVExpr(Call.Args[I].get());
+  // A set comprehension: forall k. result.contains(k) == P, whose condition
+  // at every candidate is forall k. P.
+  if (Axiom->K == VExpr::Forall) {
+    const auto *Members = static_cast<const VQuantifiedExpr *>(Axiom);
+    if (Members->Lo || Members->Hi || Members->Body->K != VExpr::BinOp)
+      return nullptr;
+    const auto *Eq = static_cast<const VBinOpExpr *>(Members->Body.get());
+    if (Eq->Op != VBinOp::Eq)
+      return nullptr;
+    // A range written first guards the rest: lo <= k && k < hi && P is P at
+    // every k of [lo, hi).
+    const VExpr *Lo = nullptr, *Hi = nullptr, *Rest = Eq->Rhs.get();
+    auto binder = [&](const VExpr *E) {
+      return E->K == VExpr::Var &&
+             static_cast<const VVarExpr *>(E)->Name == Members->Binder;
+    };
+    if (Rest->K == VExpr::BinOp) {
+      const auto *And = static_cast<const VBinOpExpr *>(Rest);
+      if (And->Op == VBinOp::And && And->Lhs->K == VExpr::BinOp) {
+        const auto *Range = static_cast<const VBinOpExpr *>(And->Lhs.get());
+        if (Range->Op == VBinOp::And && Range->Lhs->K == VExpr::BinOp &&
+            Range->Rhs->K == VExpr::BinOp) {
+          const auto *Le = static_cast<const VBinOpExpr *>(Range->Lhs.get());
+          const auto *Lt = static_cast<const VBinOpExpr *>(Range->Rhs.get());
+          if (Le->Op == VBinOp::Le && Lt->Op == VBinOp::Lt &&
+              binder(Le->Rhs.get()) && binder(Lt->Lhs.get()) &&
+              !exprUsesVariable(Le->Lhs.get(), Members->Binder) &&
+              !exprUsesVariable(Lt->Rhs.get(), Members->Binder)) {
+            Lo = Le->Lhs.get();
+            Hi = Lt->Rhs.get();
+            Rest = And->Rhs.get();
+          }
+        }
+      }
+    }
+    VForallExpr Condition(Members->Binder, cloneVExpr(Lo), cloneVExpr(Hi),
+                          cloneVExpr(Rest), Axiom->Loc, Members->BinderType);
+    return substParamsInExpr(&Condition, Arguments);
+  }
   if (Axiom->K != VExpr::BinOp)
     return nullptr;
   const auto *Or = static_cast<const VBinOpExpr *>(Axiom);
@@ -1587,9 +1643,6 @@ std::unique_ptr<VExpr> verify::choiceWitness(const VFunction &Choice,
   const auto *Not = static_cast<const VUnaryOpExpr *>(Or->Lhs.get());
   if (Not->Op != VUnaryOp::Not || Not->Operand->K != VExpr::Exists)
     return nullptr;
-  std::map<std::string, std::unique_ptr<VExpr>> Arguments;
-  for (size_t I = 0; I < Call.Args.size(); ++I)
-    Arguments[Choice.Params[I].first] = cloneVExpr(Call.Args[I].get());
   return substParamsInExpr(Not->Operand.get(), Arguments);
 }
 

@@ -179,6 +179,9 @@ public:
   Expr *getHi() const { return cast_or_null<Expr>(SubExprs[HI]); }
   bool isUnbounded() const { return !SubExprs[LO]; }
   Expr *getBody() const { return cast<Expr>(SubExprs[BODY]); }
+  /// cppverify::set_of(k, [lo, hi,] body): the set of the integers for which
+  /// body holds (in [lo, hi)), of type cppverify::set.
+  bool isSetComprehension() const { return getType()->isRecordType(); }
 
   SourceLocation getChooseLoc() const { return ChooseLoc; }
   SourceLocation getLParenLoc() const { return LParenLoc; }

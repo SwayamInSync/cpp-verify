@@ -2,6 +2,7 @@
 #include "UBChecks.h"
 #include "../IR/VExpr.h"
 #include "Origins.h"
+#include "SpecInline.h"
 #include "SubobjectBounds.h"
 #include "llvm/ADT/STLExtras.h"
 #include <map>
@@ -242,6 +243,8 @@ std::unique_ptr<VExpr> pointerOffset(const VExpr *Addr,
 // arithmetic obligations (overflow, division). See docs/UB-CHECKING.md.
 //===----------------------------------------------------------------------===//
 struct UBInstrumenter {
+  // The functions of the program, to find the condition of a choice.
+  const std::map<std::string, const VFunction *> *Functions = nullptr;
   // base pointer name -> its declared length (from `valid(p, n)`).
   std::map<std::string, const VExpr *> ValidLen;
   std::map<std::string, uint64_t> ValidPointeeSize;
@@ -937,6 +940,16 @@ struct UBInstrumenter {
     }
     case VExpr::SpecCall: {
       const auto *S = static_cast<const VSpecCallExpr *>(E);
+      // A choose or a set comprehension reads what its condition reads at
+      // every candidate; its arguments are parts of that condition.
+      if (Functions)
+        if (auto Choice = Functions->find(S->CalleeIdentity);
+            Choice != Functions->end() && Choice->second->IsChoice)
+          if (std::unique_ptr<VExpr> Condition =
+                  choiceWitness(*Choice->second, *S)) {
+            collectObligations(Condition.get(), Out, Guard);
+            break;
+          }
       for (const auto &A : S->Args)
         collectObligations(A.get(), Out, Guard);
       break;
@@ -1340,12 +1353,16 @@ std::optional<std::string> verify::misplacedValidMarker(const VFunction &Fn) {
 // the object model, where an extent is its pointer's object, and against the
 // declared extents for a proof function, which is outside it. In a pre- or
 // postcondition (Clause) every parameter is its value at entry.
-static std::vector<VMemoryCheck> contractChecks(const VFunction &Fn,
+using ProgramFunctions = std::map<std::string, const VFunction *>;
+
+static std::vector<VMemoryCheck> contractChecks(const ProgramFunctions *Functions,
+                                                const VFunction &Fn,
                                                 const VExpr *E, bool Clause) {
   std::vector<VMemoryCheck> Out;
   if (!E)
     return Out;
   UBInstrumenter UB;
+  UB.Functions = Functions;
   if (Fn.ObjectModel) {
     UB.ObjectModel = true;
     UB.Objects = abstractObjects(Fn);
@@ -1368,19 +1385,20 @@ static std::vector<VMemoryCheck> contractChecks(const VFunction &Fn,
 
 // Records beside each loop invariant and cppverify::check in Stmts its
 // memory checks.
-static void recordContractChecks(const VFunction &Fn,
+static void recordContractChecks(const ProgramFunctions *Functions,
+                                 const VFunction &Fn,
                                  std::vector<std::unique_ptr<VStmt>> &Stmts) {
   for (auto &S : Stmts)
     switch (S->K) {
     case VStmt::ContractAssert: {
       auto &A = static_cast<VContractAssertStmt &>(*S);
-      A.MemoryChecks = contractChecks(Fn, A.Cond.get(), /*Clause=*/false);
+      A.MemoryChecks = contractChecks(Functions, Fn, A.Cond.get(), /*Clause=*/false);
       break;
     }
     case VStmt::If: {
       auto &I = static_cast<VIfStmt &>(*S);
-      recordContractChecks(Fn, I.Then);
-      recordContractChecks(Fn, I.Else);
+      recordContractChecks(Functions, Fn, I.Then);
+      recordContractChecks(Functions, Fn, I.Else);
       break;
     }
     case VStmt::While: {
@@ -1388,25 +1406,27 @@ static void recordContractChecks(const VFunction &Fn,
       W.InvariantChecks.clear();
       for (const auto &Invariant : W.Invariants)
         W.InvariantChecks.push_back(
-            contractChecks(Fn, Invariant.get(), /*Clause=*/false));
-      recordContractChecks(Fn, W.Body);
+            contractChecks(Functions, Fn, Invariant.get(), /*Clause=*/false));
+      recordContractChecks(Functions, Fn, W.Body);
       break;
     }
     case VStmt::Seq:
-      recordContractChecks(Fn, static_cast<VSeqStmt &>(*S).Stmts);
+      recordContractChecks(Functions, Fn, static_cast<VSeqStmt &>(*S).Stmts);
       break;
     case VStmt::GhostBlock:
-      recordContractChecks(Fn, static_cast<VGhostBlockStmt &>(*S).Body);
+      recordContractChecks(Functions, Fn, static_cast<VGhostBlockStmt &>(*S).Body);
       break;
     default:
       break;
     }
 }
 
-std::optional<std::string> verify::instrumentUBChecks(VFunction &Fn) {
+std::optional<std::string> verify::instrumentUBChecks(
+    VFunction &Fn, const std::map<std::string, const VFunction *> *Functions) {
   if (Fn.IsSpec)
     return std::nullopt;
   UBInstrumenter UB;
+  UB.Functions = Functions;
   for (const auto &Pre : Fn.Preconditions)
     UB.scanValid(Pre.get());
   if (UB.Error)
@@ -1429,12 +1449,12 @@ std::optional<std::string> verify::instrumentUBChecks(VFunction &Fn) {
   for (unsigned I = 0;
        I < Fn.ExplicitPreconditionCount && I < Fn.Preconditions.size(); ++I)
     Fn.PreconditionChecks.push_back(
-        contractChecks(Fn, Fn.Preconditions[I].get(), /*Clause=*/true));
+        contractChecks(Functions, Fn, Fn.Preconditions[I].get(), /*Clause=*/true));
   Fn.PostconditionChecks.clear();
   for (const auto &Post : Fn.Postconditions)
     Fn.PostconditionChecks.push_back(
-        contractChecks(Fn, Post.get(), /*Clause=*/true));
-  recordContractChecks(Fn, Fn.Body);
+        contractChecks(Functions, Fn, Post.get(), /*Clause=*/true));
+  recordContractChecks(Functions, Fn, Fn.Body);
   UB.instrumentStmts(Fn.Body);
   return std::nullopt;
 }

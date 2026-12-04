@@ -1087,6 +1087,32 @@ sequence can record what a loop has seen:
      return c;
    }
 
+A set can also be given by the condition its members satisfy:
+``cv::set_of(k, 0, n, a[k] == 0)`` is the set of the indices below ``n``
+where ``a`` holds zero. A spec function that returns such a set is a view
+of the data, and contracts can state what an operation does to it, as
+``zeros(a, n) == cv::old(zeros(a, n)).insert(i)`` (see
+:doc:`../../language/expressions` and the bitset of
+:doc:`../../case-studies/bitset`).
+
+.. code-block:: cpp
+
+   cv::spec cv::set zeros(const int *a, int n) {
+     return cv::set_of(k, 0, n, a[k] == 0);
+   }
+
+   void clear_one(int *a, int n, int i)
+     cv::pre(cv::valid(a, n) && 0 <= i && i < n)
+     cv::modifies(a[i])
+     cv::post(zeros(a, n) == cv::old(zeros(a, n)).insert(i))
+   {
+     a[i] = 0;
+   }
+
+.. code-block:: text
+
+   Verified: clear_one [backend=z3]
+
 Spec functions over collections recurse on their size:
 
 .. code-block:: cpp

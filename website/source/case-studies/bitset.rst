@@ -218,17 +218,66 @@ from ``d``: for a variable that starts at a constant zero, ``k / 64`` and
 ``k % 64`` reach the solver as its own quotient and remainder, which is
 what lets it match one fact about ``w[k / 64]`` with another.
 
+The set a buffer stands for
+---------------------------
+
+The contracts above quantify over elements. The same bitset can be
+specified as Verus specifies it, by the set of integers a buffer stands
+for (``clang/test/Verify/suite/bitset_view.cpp``):
+
+.. cppverify-example: fragment
+
+.. code-block:: cpp
+
+   cv::spec cv::set view(const u64 *w, int nw) {
+     return cv::set_of(k, 0, 64 * nw, test_bit(w[k / 64], k % 64));
+   }
+
+   bool contains(const u64 *w, int nw, int n)
+     cv::pre(cv::valid(w, nw) && 0 <= n && n < 64 * nw)
+     cv::post(cv::result == view(w, nw).contains(n));
+
+   void insert(u64 *w, int nw, int n)
+     cv::pre(cv::valid(w, nw) && 0 <= n && n < 64 * nw)
+     cv::modifies(w[n / 64])
+     cv::post(view(w, nw) == cv::old(view(w, nw)).insert(n));
+
+   void clear(u64 *w, int nw)
+     cv::pre(cv::valid(w, nw) && 0 <= nw)
+     cv::modifies(w[0 : nw])
+     cv::post(view(w, nw) == cv::set_empty());
+
+   void unite(u64 *s, const u64 *t, int nw)
+     cv::pre(cv::valid(s, nw) && cv::valid(t, nw) && 0 <= nw)
+     cv::modifies(s[0 : nw])
+     cv::post(view(s, nw) == cv::old(view(s, nw)).unite(view(t, nw)));
+
+   bool is_subset(const u64 *s, const u64 *t, int nw)
+     cv::pre(cv::valid(s, nw) && cv::valid(t, nw) && 0 <= nw)
+     cv::post(cv::result == view(s, nw).subset_of(view(t, nw)));
+
+The bodies and the lemmas about bits are the same, and the proofs keep
+their shape: the loop invariants speak of words, and one
+``cv::check(cv::forall(k, 0, 64 * nw, ...)) by { ... }`` after each loop
+states the fact about bits, from which the equality of the two sets
+follows member by member. The witness of a ``false`` ``is_subset`` comes
+from a proof function over plain values, ``missing_bit(a, b)``, which
+returns a bit of ``a`` that ``b`` lacks. A client then reasons with sets:
+after ``clear``, ``insert(b, nw, 5)``, and ``unite(a, b, nw)``,
+``view(a, nw).contains(5)`` holds and ``is_subset(b, a, nw)`` is true. The
+twelve functions verify in about 20 seconds with one job.
+
 What is different from the Verus version
 ----------------------------------------
 
 - The buffer belongs to the caller (``cv::valid(w, num_words(d))``). The
   Verus bitset owns a ``Vec<u64>``; cpp-verify has no ``new[]`` and no
   library containers yet (see :doc:`../language/limitations`).
-- The set is not a value of its own (Verus: a ``Set<nat>`` view). The
-  contracts quantify over elements instead.
-- ``unite`` does not return whether the set changed. Proving that bit by
-  bit needs ``cv::old`` of a word at a witness index held in a ghost
-  variable, which ``cv::old`` does not accept.
+- ``unite`` does not return whether the set changed. The proof records the
+  index of a changed word in a ghost variable and names its old value with
+  ``cv::old``, which reads a local at its current value; it verifies, but
+  not yet within the default timeout on every run, so it is not part of
+  the case study.
 - ``unite(s, t, d)`` is for two different buffers: a pointer the function
   writes through is assumed not to alias its other pointer parameters.
 - A caller that needs ``is_subset`` to answer ``false`` has to name the

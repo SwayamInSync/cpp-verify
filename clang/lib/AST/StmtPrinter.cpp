@@ -751,7 +751,8 @@ void StmtPrinter::VisitExistsExpr(ExistsExpr *Node) {
 }
 
 void StmtPrinter::VisitContractChooseExpr(ContractChooseExpr *Node) {
-  OS << "cppverify::choose(" << Node->getBoundVar()->getName() << ", ";
+  OS << (Node->isSetComprehension() ? "cppverify::set_of(" : "cppverify::choose(")
+     << Node->getBoundVar()->getName() << ", ";
   if (!Node->isUnbounded()) {
     PrintExpr(Node->getLo());
     OS << ", ";

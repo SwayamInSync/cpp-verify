@@ -197,6 +197,9 @@ Full table:
    * - ``cppverify::choose(i, [lo, hi,] e)``
      - Expression
      - Some integer satisfying ``e``
+   * - ``cppverify::set_of(i, [lo, hi,] e)``
+     - Expression
+     - The set of the integers satisfying ``e``
    * - ``cppverify::old(expr)``
      - In ``cppverify::post`` / ``cppverify::invariant`` / ``cppverify::check`` and ghost code
      - Pre-state value

@@ -1103,7 +1103,7 @@ static bool isSpecFact(const PassiveStmt &S, const FunctionMap &Specs) {
 }
 
 /// The specs a program applies before its statement \p Count, by name, a
-/// lifted choice as cppverify::choose.
+/// lifted choice as cppverify::choose or cppverify::set_of.
 static std::set<std::string> specsApplied(const PassiveProgram &P,
                                           size_t Count) {
   std::set<std::string> Names;
@@ -1114,7 +1114,8 @@ static std::set<std::string> specsApplied(const PassiveProgram &P,
       const auto *Call = static_cast<const VSpecCallExpr *>(E);
       auto It = P.SpecFunctions.find(Call->CalleeIdentity);
       if (It != P.SpecFunctions.end() && It->second->IsChoice)
-        Names.insert("cppverify::choose");
+        Names.insert(Call->Callee == "set_of" ? "cppverify::set_of"
+                                              : "cppverify::choose");
       else if (It == P.SpecFunctions.end() || !It->second->IsBuiltin)
         Names.insert(Call->Callee);
     }
@@ -3658,7 +3659,7 @@ public:
           (isDeductiveBackend(Opts.Backend) ||
            Opts.Backend == BackendKind::BMC ||
            Opts.Backend == BackendKind::Lean))
-        if (auto Error = instrumentUBChecks(*Interface))
+        if (auto Error = instrumentUBChecks(*Interface, &FnMap))
           InterfaceErrors[Interface->Identity] = *Error;
       InterfaceMap[Interface->Identity] = Interface.get();
       InterfaceFunctions.push_back(std::move(Interface));
@@ -4555,7 +4556,7 @@ public:
             [&] { Run.Notes += nanosecondsSince(UnrollStart); });
         VFunction Bounded = cloneVFunction(F);
         annotatePointerOrigins(Bounded);
-        if (Opts.CheckUB && !F.TotalExpressions && instrumentUBChecks(Bounded))
+        if (Opts.CheckUB && !F.TotalExpressions && instrumentUBChecks(Bounded, &FnMap))
           return Notes;
         SpecInliner(FnMap, Bounded.SpecFuel).prepareFunction(Bounded);
         // The search explains a failure already found, so it takes one
@@ -5059,7 +5060,7 @@ public:
           } else if (Opts.CheckUB && (isDeductiveBackend(Opts.Backend) ||
                                       Opts.Backend == BackendKind::BMC ||
                                       Opts.Backend == BackendKind::Lean)) {
-            UBError = instrumentUBChecks(*PreparedFn);
+            UBError = instrumentUBChecks(*PreparedFn, &FnMap);
           } else if (usesValidMarker(*Fn))
             Diags.push_back(
                 {VerifyDiagnostic::Warning,

@@ -10403,12 +10403,18 @@ public:
   DeclContext *getContractBinderContext() const;
 
   /// forall, exists, or choose (\p Kind) over \p Binder: its bounds must be
-  /// integers and its body a condition.
+  /// integers and its body a condition. With \p SetType, the choose node is
+  /// a set comprehension of that type.
   ExprResult BuildContractBinderExpr(Stmt::StmtClass Kind,
                                      SourceLocation KeywordLoc,
                                      SourceLocation LParenLoc,
                                      SourceLocation RParenLoc, VarDecl *Binder,
-                                     Expr *Lo, Expr *Hi, Expr *Body);
+                                     Expr *Lo, Expr *Hi, Expr *Body,
+                                     QualType SetType = QualType());
+
+  /// The type cppverify::set of <cppverify.h>, or null with an error at
+  /// \p Loc.
+  QualType getCppVerifySetType(SourceLocation Loc);
 
 
   /// Diagnose references to spec functions in executable code of \p FD

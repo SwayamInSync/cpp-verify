@@ -18660,7 +18660,8 @@ ExprResult TreeTransform<Derived>::TransformContractChooseExpr(ContractChooseExp
   return SemaRef.BuildContractBinderExpr(
       Stmt::ContractChooseExprClass, E->getChooseLoc(), E->getLParenLoc(),
       E->getRParenLoc(), Var, Lo.getAs<Expr>(), Hi.getAs<Expr>(),
-      Body.getAs<Expr>());
+      Body.getAs<Expr>(),
+      E->isSetComprehension() ? E->getType() : QualType());
 }
 
 template <typename Derived>

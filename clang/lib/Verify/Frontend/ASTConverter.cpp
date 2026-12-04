@@ -6356,8 +6356,38 @@ ASTConverter::convertChoose(const ContractChooseExpr *C) {
   if ((!Unbounded && (!Lo || !Hi)) || !Body)
     return nullptr;
   const SourceLocation Loc = C->getExprLoc();
-  const VType ValueType =
+  const VType BinderType =
       VType::fromQualType(BoundVar->getType(), VIntMode::Math, Ctx);
+  // A set comprehension is the set its condition holds on: in a range, the
+  // range is part of the condition, which guards the rest of it.
+  const bool Comprehension = C->isSetComprehension();
+  const VType ValueType =
+      Comprehension ? VType::makeCollection(VTypeKind::Set) : BinderType;
+  if (Comprehension && !Unbounded) {
+    auto asMath = [&](std::unique_ptr<VExpr> V) -> std::unique_ptr<VExpr> {
+      if (V->Ty.IntMode == VIntMode::Math)
+        return V;
+      const VType From = V->Ty;
+      return std::make_unique<VCastExpr>(std::move(V), From, BinderType, Loc);
+    };
+    auto binder = [&] {
+      return std::make_unique<VVarExpr>(Binder, BinderType, Loc);
+    };
+    auto InRange = std::make_unique<VBinOpExpr>(
+        VBinOp::And,
+        std::make_unique<VBinOpExpr>(VBinOp::Le, asMath(std::move(Lo)),
+                                     binder(), VType::makeBool(), Loc),
+        std::make_unique<VBinOpExpr>(VBinOp::Lt, binder(),
+                                     asMath(std::move(Hi)), VType::makeBool(),
+                                     Loc),
+        VType::makeBool(), Loc);
+    Body = std::make_unique<VBinOpExpr>(VBinOp::And, std::move(InRange),
+                                        std::move(Body), VType::makeBool(),
+                                        Loc);
+    Lo = nullptr;
+    Hi = nullptr;
+  }
+  const bool Ranged = !Unbounded && !Comprehension;
 
   // The choice is a function of the values its range and body mention: each
   // variable, result, old(...), and field becomes a parameter.
@@ -6418,8 +6448,10 @@ ASTConverter::convertChoose(const ContractChooseExpr *C) {
     abstract(Hi);
   if (EntryReadAtBinder) {
     error(CurrentFn->Name +
-          ": the condition of a cppverify::choose cannot read the entry "
-          "state at a bound variable inside cppverify::old");
+          ": the condition of a cppverify::" +
+          (C->isSetComprehension() ? "set_of" : "choose") +
+          " cannot read the entry state at a bound variable inside "
+          "cppverify::old");
     return nullptr;
   }
 
@@ -6427,7 +6459,7 @@ ASTConverter::convertChoose(const ContractChooseExpr *C) {
   // variables, is the same choice, as Verus shares one closure function.
   std::string Condition;
   typeKey(ValueType, Condition);
-  Condition += Unbounded ? 'u' : 'b';
+  Condition += Ranged ? 'b' : 'u';
   std::map<std::string, std::string> Canonical{{Binder, "#"}};
   const bool Keyed = structuralKey(Lo.get(), Canonical, Condition) &&
                      structuralKey(Hi.get(), Canonical, Condition) &&
@@ -6436,13 +6468,13 @@ ASTConverter::convertChoose(const ContractChooseExpr *C) {
                       : ChoiceByCondition.end();
       It != ChoiceByCondition.end())
     return choiceApplication(C, It->second, std::move(Args), ValueType,
-                             expressionReadsHeap(Body.get()) ||
-                                 expressionReadsHeap(Lo.get()) ||
-                                 expressionReadsHeap(Hi.get()),
+                             expressionReadsHeap(Body.get(), true) ||
+                                 expressionReadsHeap(Lo.get(), true) ||
+                                 expressionReadsHeap(Hi.get(), true),
                              Loc);
 
   auto Fn = std::make_unique<VFunction>();
-  Fn->Name = "choose";
+  Fn->Name = Comprehension ? "set_of" : "choose";
   Fn->Identity = "__cppverify_choose_" + std::to_string(ChoiceFunctions.size()) +
                  "_" + (CurrentFn ? CurrentFn->Identity : std::string("tu"));
   Fn->ReturnType = ValueType;
@@ -6451,9 +6483,11 @@ ASTConverter::convertChoose(const ContractChooseExpr *C) {
   Fn->Uninterpreted = true;
   Fn->IsChoice = true;
   Fn->Params = Params;
-  Fn->ReadsHeap = expressionReadsHeap(Body.get()) ||
-                  expressionReadsHeap(Lo.get()) ||
-                  expressionReadsHeap(Hi.get());
+  // Through the specs and choices it applies too: the choice is a function
+  // of the memory they read.
+  Fn->ReadsHeap = expressionReadsHeap(Body.get(), true) ||
+                  expressionReadsHeap(Lo.get(), true) ||
+                  expressionReadsHeap(Hi.get(), true);
   // Hilbert's choice: a witness, if there is one.
   auto mathOf = [&](std::unique_ptr<VExpr> V) -> std::unique_ptr<VExpr> {
     if (V->Ty.IntMode == VIntMode::Math)
@@ -6462,6 +6496,31 @@ ASTConverter::convertChoose(const ContractChooseExpr *C) {
     return std::make_unique<VCastExpr>(std::move(V), From, ValueType, Loc);
   };
   VResultExpr Chosen(ValueType, Loc);
+  if (Comprehension) {
+    // Its members: forall k. result.contains(k) == condition(k), instantiated
+    // where membership is asked.
+    std::vector<std::unique_ptr<VExpr>> Operands;
+    Operands.push_back(cloneVExpr(&Chosen));
+    Operands.push_back(std::make_unique<VVarExpr>(Binder, BinderType, Loc));
+    std::unique_ptr<VExpr> Member = std::make_unique<VSpecCallExpr>(
+        "set.contains", "__cppverify.set.contains", std::move(Operands),
+        VType::makeBool(), Loc);
+    Member = std::make_unique<VCastExpr>(std::move(Member), VType::makeBool(),
+                                         VType::makeBool(), Loc,
+                                         /*IsTrigger=*/true);
+    Fn->Postconditions.push_back(std::make_unique<VForallExpr>(
+        Binder, nullptr, nullptr,
+        std::make_unique<VBinOpExpr>(VBinOp::Eq, std::move(Member),
+                                     std::move(Body), VType::makeBool(), Loc),
+        Loc, BinderType));
+    const std::string Identity = Fn->Identity;
+    const bool ReadsHeap = Fn->ReadsHeap;
+    if (Keyed)
+      ChoiceByCondition.emplace(std::move(Condition), Identity);
+    ChoiceFunctions.push_back(std::move(Fn));
+    return choiceApplication(C, Identity, std::move(Args), ValueType,
+                             ReadsHeap, Loc);
+  }
   auto Holds = replaceVariable(Body.get(), Binder, Chosen);
   if (!Unbounded)
     Holds = std::make_unique<VBinOpExpr>(
@@ -6498,7 +6557,8 @@ ASTConverter::choiceApplication(const ContractChooseExpr *C,
                                 std::vector<std::unique_ptr<VExpr>> Args,
                                 const VType &ValueType, bool ReadsHeap,
                                 SourceLocation Loc) {
-  auto Call = std::make_unique<VSpecCallExpr>("choose", Identity,
+  auto Call = std::make_unique<VSpecCallExpr>(
+      C->isSetComprehension() ? "set_of" : "choose", Identity,
                                               std::move(Args), ValueType, Loc,
                                               ReadsHeap);
   // Executable-style code stores the mathematical choice in a C++ type.
