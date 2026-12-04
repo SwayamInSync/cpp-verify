@@ -52,7 +52,7 @@ it had computed. A local now has its current value inside
 ``cppverify::old``, as in Dafny and Verus, while memory and parameters are
 read in the entry state. An operand that only mentions locals is unchanged
 by ``cppverify::old`` and draws a warning. A ``cppverify::choose`` whose
-condition reads the entry state at its bound variable, which silently named
+condition reads the entry state at a bound variable, which silently named
 another choice before, is now an error. See :doc:`language/ghost-proofs`.
 
 **Bit and word indices under a quantifier.** A fact proved for every ``k``
