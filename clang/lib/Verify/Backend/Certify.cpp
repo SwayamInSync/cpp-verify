@@ -3609,11 +3609,15 @@ public:
   }
 
   /// The condition of a choice: the quantifier of its axiom
-  /// `!exists(k, [lo, hi,] body) || ...`.
+  /// `!exists(k, [lo, hi,] body) || ...`, or of a set comprehension's.
   static const LogicExpr *choiceCondition(const LogicFunctionDecl &Choice) {
     if (Choice.Postconditions.empty())
       return nullptr;
     const LogicExpr *Axiom = Choice.Postconditions.front().get();
+    // A set comprehension, `forall k. result.contains(k) == body`: the
+    // membership reads no memory, so the axiom reads what its condition does.
+    if (Axiom->K == LogicExpr::Forall)
+      return Axiom;
     if (Axiom->K != LogicExpr::Or || Axiom->Children.empty())
       return nullptr;
     const LogicExpr *Not = Axiom->Children.front().get();
