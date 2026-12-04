@@ -1114,7 +1114,7 @@ static std::set<std::string> specsApplied(const PassiveProgram &P,
       const auto *Call = static_cast<const VSpecCallExpr *>(E);
       auto It = P.SpecFunctions.find(Call->CalleeIdentity);
       if (It != P.SpecFunctions.end() && It->second->IsChoice)
-        Names.insert("cppverify::choose");
+        Names.insert("cppverify::" + Call->Callee);
       else if (It == P.SpecFunctions.end() || !It->second->IsBuiltin)
         Names.insert(Call->Callee);
     }
