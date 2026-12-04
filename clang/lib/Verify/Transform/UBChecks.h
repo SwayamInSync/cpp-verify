@@ -13,6 +13,7 @@
 
 #include "../IR/VStmt.h"
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -33,8 +34,12 @@ namespace verify {
 /// in the entry state, and a quantifier's body at every value of its range;
 /// each check is guarded by the short-circuit conditions under which its
 /// operand is evaluated. In a pre- or postcondition every parameter is its
-/// value at entry, whatever the body assigns.
-std::optional<std::string> instrumentUBChecks(VFunction &Fn);
+/// value at entry, whatever the body assigns. With \p Functions, the
+/// condition of a choose or a set comprehension is checked at every
+/// candidate, as a quantifier's body is.
+std::optional<std::string> instrumentUBChecks(
+    VFunction &Fn,
+    const std::map<std::string, const VFunction *> *Functions = nullptr);
 
 /// The object a pointer or reference parameter addresses at entry: its
 /// declared extent of `Length` elements, or one element when Length is null.
