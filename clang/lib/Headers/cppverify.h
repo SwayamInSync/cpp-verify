@@ -194,6 +194,10 @@ struct set {
   bool operator!=(set other) const;
 };
 set set_empty();
+/// The set of the integers for which the body holds:
+/// `cppverify::set_of(k, body)`, or `cppverify::set_of(k, lo, hi, body)` for
+/// those in lo <= k < hi.
+set set_of(...) = delete;
 
 /// A multiset of integers.
 struct multiset {
