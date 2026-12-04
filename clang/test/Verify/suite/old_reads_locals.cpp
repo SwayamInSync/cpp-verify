@@ -188,17 +188,14 @@ void choose_old_at_local_wrong(int *a, int n)
 // CHECK: error: verification failed: choose_old_at_local_wrong [assertion]
 
 // The invariant is about the cell of this iteration, as it was at entry.
-void invariant_wrong(int *a, int n)
+void invariant_wrong(const int *a, int n)
   cppverify::pre(cppverify::valid(a, n) && 0 <= n)
-  cppverify::modifies(a[0 : n])
 {
   for (int i = 0; i < n; i = i + 1)
     cppverify::invariant(0 <= i && i <= n)
-    cppverify::invariant(i == 0 || a[i - 1] == cppverify::old(a[i - 1]))
-    cppverify::modifies(a[0 : n])
+    cppverify::invariant(i == 0 || cppverify::old(a[i - 1]) == 7)
     cppverify::decreases(n - i)
   {
-    a[i] = 0;
   }
 }
 // CHECK: error: verification failed: invariant_wrong [invariant-preserved]
