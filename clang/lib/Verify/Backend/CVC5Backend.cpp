@@ -1,5 +1,6 @@
 //===--- CVC5Backend.cpp --------------------------------------------------===//
 #include "CVC5Backend.h"
+#include "LogicTerms.h"
 #include "Certify.h"
 #include "ChildProcess.h"
 #include "ObligationSerialization.h"
@@ -743,11 +744,47 @@ class SMTLibEncoder {
     llvm_unreachable("unknown overflow operation");
   }
 
+  /// The named path conditions of a query as definitions, outermost first,
+  /// and the premises that state them. A name is new and its value does not
+  /// mention it, so `define-fun` gives the query the same meaning, and the
+  /// solver need not choose a value for the name.
+  /// Only the names the query uses are defined, in the order of their use,
+  /// so the query names no variable that it would not without them.
+  std::vector<std::pair<std::string, std::string>> PathDefinitions;
+  std::map<std::string, const LogicExpr *> PathNames;
+  std::set<std::string> PathsDefined;
+  std::set<const LogicExpr *> PathFacts;
+
+  void definePaths(const LogicExpr *Root) {
+    std::set<const LogicExpr *> Seen;
+    std::vector<const LogicExpr *> Stack = {Root};
+    while (!Stack.empty()) {
+      const LogicExpr *E = Stack.back();
+      Stack.pop_back();
+      if (!E || !Seen.insert(E).second)
+        continue;
+      if (E->K != LogicExpr::Not && E->K != LogicExpr::And &&
+          E->K != LogicExpr::Or)
+        continue;
+      if (const LogicExpr *Fact = logicPathDefinition(E)) {
+        const std::string &Name = Fact->Children[0]->Name;
+        if (!FreeVariables.count(Name))
+          PathNames.emplace(Name, Fact->Children[1].get());
+        if (PathNames.count(Name))
+          PathFacts.insert(Fact);
+      }
+      for (const LogicExprRef &Child : E->Children)
+        Stack.push_back(Child.get());
+    }
+  }
+
   std::string encode(const LogicExpr *Expr) {
     if (!Expr) {
       fail("cannot encode a null SMT-LIB term");
       return "false";
     }
+    if (PathFacts.count(Expr))
+      return "true";
     auto Child = [&](unsigned Index) {
       if (Index >= Expr->Children.size()) {
         fail("SMT-LIB term has insufficient operands");
@@ -773,6 +810,15 @@ class SMTLibEncoder {
         return Bound;
       if (auto It = Substitutions.find(Expr->Name); It != Substitutions.end())
         return It->second;
+      if (auto Path = PathNames.find(Expr->Name); Path != PathNames.end()) {
+        // Its value first, which defines the names it uses before it.
+        if (PathsDefined.insert(Expr->Name).second) {
+          std::string Value = encode(Path->second);
+          PathDefinitions.emplace_back(smtSymbol("v_", Expr->Name),
+                                       std::move(Value));
+        }
+        return smtSymbol("v_", Expr->Name);
+      }
       return freeVariable(Expr->Name, Expr->Sort);
     }
     case LogicExpr::Not:
@@ -1517,6 +1563,7 @@ public:
         }
       }
     }
+    definePaths(Query);
     const std::string EncodedQuery = encode(Query);
     if (DefineFunctions) {
       NonRecursive = nonRecursiveDefinitions(Module);
@@ -1596,6 +1643,8 @@ public:
     Out << Definitions;
     for (const std::string &Axiom : Axioms)
       Out << Axiom << "\n";
+    for (const auto &[Name, Value] : PathDefinitions)
+      Out << "(define-fun " << Name << " () Bool " << Value << ")\n";
     Out << "(assert " << EncodedQuery << ")\n";
     Out << "(check-sat)\n";
     Out << "(exit)\n";

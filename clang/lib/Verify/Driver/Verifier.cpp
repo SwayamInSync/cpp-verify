@@ -1048,10 +1048,11 @@ smokeProgram(const PassiveProgram &P, size_t Count, std::unique_ptr<VExpr> Goal,
   if (Extra)
     Smoke.EntryAssumes.push_back(cloneVExpr(Extra));
   for (size_t I = 0; I < Count && I < P.Stmts.size(); ++I) {
-    if (Keep && !Keep(*P.Stmts[I]))
+    if (Keep && P.Stmts[I]->Defines.empty() && !Keep(*P.Stmts[I]))
       continue;
     auto Copy = std::make_unique<PassiveStmt>();
     Copy->K = PassiveStmt::Assume;
+    Copy->Defines = P.Stmts[I]->Defines;
     Copy->Cond = cloneVExpr(P.Stmts[I]->Cond.get());
     Smoke.Stmts.push_back(std::move(Copy));
   }

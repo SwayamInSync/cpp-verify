@@ -450,7 +450,9 @@ void verify::dumpPassiveProgram(llvm::StringRef FnName, const PassiveProgram &P,
     dumpVExpr(A.get(), OS, 2);
   ind(OS, 1) << "stmt\n";
   for (const auto &S : P.Stmts) {
-    if (S->K == PassiveStmt::Assume)
+    if (!S->Defines.empty())
+      ind(OS, 2) << "define " << S->Defines << "\n";
+    else if (S->K == PassiveStmt::Assume)
       ind(OS, 2) << "assume\n";
     else
       ind(OS, 2) << "assert "

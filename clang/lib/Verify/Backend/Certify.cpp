@@ -1,5 +1,6 @@
 //===--- Certify.cpp ------------------------------------------------------===//
 #include "Certify.h"
+#include "LogicTerms.h"
 #include "Presburger.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
@@ -766,6 +767,14 @@ class Evaluator {
     if (ScopeBase != 0)
       return fail("a definition refers to " + E->Name +
                   ", which is not a parameter");
+    if (auto Path = PathValues.find(E->Name); Path != PathValues.end()) {
+      if (auto Known = PathResults.find(E->Name); Known != PathResults.end())
+        return Known->second;
+      std::optional<LogicValue> Value = eval(Path->second);
+      if (Value)
+        PathResults.emplace(E->Name, *Value);
+      return Value;
+    }
     ++ModelReads;
     if (auto It = Constants.find(E->Name); It != Constants.end())
       return It->second;
@@ -3242,6 +3251,8 @@ class Evaluator {
   }
 
   std::optional<LogicValue> evalNode(const LogicExpr *E) {
+    if (PathFacts.count(E))
+      return LogicValue::boolean(true);
     switch (E->K) {
     case LogicExpr::True:
       return LogicValue::boolean(true);
@@ -3430,10 +3441,49 @@ class Evaluator {
     return Value;
   }
 
+  /// The values of the named path conditions, and the premises that define
+  /// them. A name is new and its value does not mention it, so the name
+  /// means its value and the definition says nothing more: a model need not
+  /// give the name a value, and a check does not read the model to see that
+  /// the definition holds.
+  std::map<std::string, const LogicExpr *> PathValues;
+  std::set<const LogicExpr *> PathFacts;
+  std::map<std::string, LogicValue> PathResults;
+
+  void bindPaths(const LogicExpr *Root) {
+    if (!Root)
+      return;
+    std::set<const LogicExpr *> Seen;
+    std::vector<const LogicExpr *> Stack = {Root};
+    while (!Stack.empty()) {
+      const LogicExpr *E = Stack.back();
+      Stack.pop_back();
+      if (!E || !Seen.insert(E).second)
+        continue;
+      if (E->K != LogicExpr::Not && E->K != LogicExpr::And &&
+          E->K != LogicExpr::Or)
+        continue;
+      if (const LogicExpr *Fact = logicPathDefinition(E)) {
+        auto [It, New] = PathValues.emplace(Fact->Children[0]->Name,
+                                            Fact->Children[1].get());
+        if (New || logicEqual(It->second, Fact->Children[1].get()))
+          PathFacts.insert(Fact);
+      }
+      for (const LogicExprRef &Child : E->Children)
+        Stack.push_back(Child.get());
+    }
+  }
+
 public:
   Evaluator(const ObligationModule &Module, CandidateModel &Model,
             const CertifyLimits &Limits, View Mode)
       : Module(Module), Model(Model), Limits(Limits), Mode(Mode) {
+    bindPaths(Module.CounterexampleQuery.get());
+    bindPaths(Module.CorrectnessGoal.get());
+    for (const Obligation &Item : Module.Obligations) {
+      bindPaths(Item.Goal.get());
+      bindPaths(Item.CounterexampleQuery.get());
+    }
     if (!Module.Undecided)
       return;
     std::lock_guard<std::mutex> Guard(Module.Undecided->Lock);

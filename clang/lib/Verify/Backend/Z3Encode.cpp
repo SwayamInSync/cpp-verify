@@ -1,5 +1,6 @@
 //===--- Z3Encode.cpp -----------------------------------------------------===//
 #include "Z3Encode.h"
+#include "LogicTerms.h"
 #include "ExtremeSearch.h"
 #include "ObligationSerialization.h"
 #include "ObligationSimplify.h"
@@ -102,26 +103,46 @@ void collectSpecCalls(const VCExpr *Expression,
     collectSpecCalls(Child.get(), Calls);
 }
 
+/// The variables a query speaks of. A named path condition is its value:
+/// its definition names no variable, and a use of the name names those of
+/// its value.
 void collectModelVariables(const VCExpr *Expression,
                            std::set<std::string> Bound,
-                           std::map<std::string, LogicSort> &Variables) {
+                           std::map<std::string, LogicSort> &Variables,
+                           std::map<std::string, const VCExpr *> &Paths) {
   if (!Expression)
     return;
+  if (const VCExpr *Fact = logicPathDefinition(Expression)) {
+    Paths.emplace(Fact->Children[0]->Name, Fact->Children[1].get());
+    collectModelVariables(Expression->Children[1].get(), std::move(Bound),
+                          Variables, Paths);
+    return;
+  }
   if (Expression->K == VCExpr::Var && !Bound.count(Expression->Name) &&
       Expression->Sort.Kind != LogicSortKind::Heap) {
+    if (auto Path = Paths.find(Expression->Name); Path != Paths.end()) {
+      const VCExpr *Value = Path->second;
+      if (Value) {
+        // Once: a value names its variables wherever its name is used.
+        Path->second = nullptr;
+        collectModelVariables(Value, {}, Variables, Paths);
+      }
+      return;
+    }
     Variables.emplace(Expression->Name, Expression->Sort);
     return;
   }
   if (Expression->K == VCExpr::Forall || Expression->K == VCExpr::Exists) {
     for (size_t I = 0; I + 1 < Expression->Children.size(); ++I)
-      collectModelVariables(Expression->Children[I].get(), Bound, Variables);
+      collectModelVariables(Expression->Children[I].get(), Bound, Variables,
+                            Paths);
     Bound.insert(Expression->Binder);
     collectModelVariables(Expression->Children.back().get(), std::move(Bound),
-                          Variables);
+                          Variables, Paths);
     return;
   }
   for (const auto &Child : Expression->Children)
-    collectModelVariables(Child.get(), Bound, Variables);
+    collectModelVariables(Child.get(), Bound, Variables, Paths);
 }
 
 /// Without ctrl_c off, Z3 swaps its own SIGINT handler in around each check,
@@ -958,6 +979,11 @@ Z3Encoder::encodeVCNode(const VCExpr *E,
     auto It = Vars.find(E->Name);
     if (It != Vars.end())
       return It->second;
+    if (auto Path = PathNames.find(E->Name); Path != PathNames.end()) {
+      z3::expr Value = asBool(encodeVC(Path->second));
+      Vars.emplace(E->Name, Value);
+      return Value;
+    }
     z3::expr Z = Ctx.int_const("_unused");
     if (E->Sort.Kind == LogicSortKind::Heap) {
       Z = Ctx.constant(E->Name.c_str(), heapSort());
@@ -1807,6 +1833,19 @@ z3::expr Z3Encoder::encodeVC(const VCExpr *Root) {
       Stack.pop_back();
       continue;
     }
+    // A path definition, `name == value` as a premise, binds the name to
+    // its value: the name is new and its value does not mention it, so the
+    // query means the same, and a model need not choose a value for it.
+    if (const VCExpr *Fact = logicPathDefinition(E)) {
+      const std::string &Name = Fact->Children[0]->Name;
+      // Its value is encoded where the name is first used, so a query
+      // names no variable that it would not without the definition.
+      if (!Vars.count(Name))
+        PathNames.emplace(Name, Fact->Children[1].get());
+      // The definition of a bound name says nothing more.
+      if (PathNames.count(Name))
+        Done.emplace(Fact, Ctx.bool_val(true));
+    }
     if ((E->K == VCExpr::Forall || E->K == VCExpr::Exists) &&
         !Vars.count(E->Binder)) {
       z3::expr Bound = Ctx.int_const(E->Binder.c_str());
@@ -2143,6 +2182,7 @@ Z3Encoder::encodeModuleAs(const ObligationModule &Module,
   if (!Query)
     Query = Module.CounterexampleQuery.get();
   Vars.clear();
+  PathNames.clear();
   QuantifiedQuery = containsQuantifier(Query);
   Solver = freshSolver();
   EncodingFailed = false;
@@ -2197,7 +2237,8 @@ Z3Encoder::encodeModuleAs(const ObligationModule &Module,
     Result.Message = "missing counterexample query";
     return std::nullopt;
   }
-  collectModelVariables(Query, {}, ModelVariables);
+  std::map<std::string, const VCExpr *> PathsOfQuery;
+  collectModelVariables(Query, {}, ModelVariables, PathsOfQuery);
   collectBinderNames(Query, BinderNames);
   for (const auto &[Identity, Function] : Module.LogicFunctions)
     for (const auto &Definition : Function.DefinitionLevels)
@@ -2216,6 +2257,7 @@ Z3Encoder::encodeModuleAs(const ObligationModule &Module,
   for (const VCExpr *Call : SpecCalls)
     emitSpecCallAxiom(Call);
   Vars.clear();
+  PathNames.clear();
   z3::expr EncodedGoal = encodeVC(Goal);
   DefineBitShadows = false;
   if (NativeRecursion && !defineRecursiveFunctions())
@@ -2232,6 +2274,11 @@ Z3Encoder::encodeModuleAs(const ObligationModule &Module,
 z3::expr Z3Encoder::symbol(const std::string &Name, const LogicSort &Sort) {
   if (auto It = Vars.find(Name); It != Vars.end())
     return It->second;
+  if (auto Path = PathNames.find(Name); Path != PathNames.end()) {
+    z3::expr Value = asBool(encodeVC(Path->second));
+    Vars.emplace(Name, Value);
+    return Value;
+  }
   if (Sort.Kind == LogicSortKind::Bool)
     return Ctx.bool_const(Name.c_str());
   if (Sort.Kind == LogicSortKind::Heap)

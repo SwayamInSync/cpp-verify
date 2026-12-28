@@ -35,6 +35,10 @@ struct PassiveStmt {
   /// For an assumption: where it comes from (`pre`, `call:f`, `inv`, ...),
   /// which names its hypothesis in a readable goal.
   std::string Origin;
+  /// For a definition: the path condition this names. Cond is its value,
+  /// not a fact; every later use of the name means that value, so a
+  /// statement under a branch refers to its condition without repeating it.
+  std::string Defines;
   /// For a check: what it checks in the source, apart from the path
   /// condition it is under (an operator, a clause; the call for a callee's
   /// clause), and for a callee's clause, the clause where the callee states

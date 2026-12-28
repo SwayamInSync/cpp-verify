@@ -221,6 +221,8 @@ class Z3Encoder {
                     const z3::expr &Body);
   z3::expr encodeVCNode(const VCExpr *E,
                         const std::map<const VCExpr *, z3::expr> &Done);
+  /// The named path conditions with their values (encodeVC).
+  std::map<std::string, const VCExpr *> PathNames;
   z3::expr encodeVC(const VCExpr *E);
   std::optional<z3::expr> encodeModule(const ObligationModule &Module,
                                        const LogicExpr *Query,
