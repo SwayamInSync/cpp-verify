@@ -4703,6 +4703,14 @@ class PassivizerImpl {
                 SourceLocation Loc) {
     if (Path->K == VExpr::Var || Path->K == VExpr::Literal)
       return;
+    // A condition directly under the function's entry is written once per
+    // statement it guards, which does not grow with nesting: it stays as it
+    // is, so a function without nested branches reads as before.
+    if (Path->K == VExpr::BinOp) {
+      const auto &B = static_cast<const VBinOpExpr &>(*Path);
+      if (B.Op == VBinOp::And && B.Lhs->K == VExpr::Literal)
+        return;
+    }
     auto Name =
         std::make_unique<VVarExpr>(bump("__path"), VType::makeBool(), Loc);
     auto Definition = std::make_unique<PassiveStmt>();
