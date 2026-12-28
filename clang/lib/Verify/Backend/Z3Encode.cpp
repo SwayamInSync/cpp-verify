@@ -1851,6 +1851,29 @@ z3::expr Z3Encoder::encodeVC(const VCExpr *Root) {
     }();
     z3::expr Enc = encodeVCNode(E, Done);
     if (Quantifier) {
+      // What was encoded for a variable known not to be negative holds only
+      // in this quantifier: a term it shares with another quantifier of the
+      // same variable is encoded again there, for that one's range.
+      if (NaturalBinders.count(BinderId)) {
+        std::map<const VCExpr *, bool> Mentions;
+        std::function<bool(const VCExpr *)> mentions =
+            [&](const VCExpr *Term) -> bool {
+          if (!Term)
+            return false;
+          if (auto Known = Mentions.find(Term); Known != Mentions.end())
+            return Known->second;
+          bool Result = Term->K == VCExpr::Var && Term->Name == E->Binder;
+          for (const auto &Child : Term->Children)
+            Result |= mentions(Child.get());
+          for (const auto &Pattern : Term->Patterns)
+            Result |= mentions(Pattern.get());
+          Mentions[Term] = Result;
+          if (Result && Term != E)
+            Done.erase(Term);
+          return Result;
+        };
+        mentions(E);
+      }
       NaturalBinders.erase(BinderId);
       if (WasNatural[E])
         NaturalBinders.insert(BinderId);

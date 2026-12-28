@@ -47,6 +47,7 @@ add_clang_library(clangVerify
   IR/VStmt.cpp
   IR/VHash.cpp
   IR/NodeBudget.cpp
+  Term/Term.cpp
   Frontend/ASTConverter.cpp
   Transform/Passivize.cpp
   Transform/Inductive.cpp

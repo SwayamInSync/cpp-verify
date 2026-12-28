@@ -11,6 +11,7 @@ add_distinct_clang_unittest(VerifyTests
   FunctionDigestTest.cpp
   MachineIntegerEncodingTest.cpp
   ObligationValidationTest.cpp
+  TermTest.cpp
   ThreadCpuTimeTest.cpp
   CLANG_LIBS
   clangVerify
