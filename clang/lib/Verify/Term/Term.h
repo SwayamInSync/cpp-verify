@@ -37,9 +37,11 @@ struct TermBinder {
   LogicSort Sort;
 };
 
-/// A node of the term graph. Its kinds, sorts, and child layout are those of
-/// LogicExpr, which gives its meaning; a quantifier may bind several
-/// variables and carry alternative trigger sets.
+/// A node of the term graph. Its kinds and sorts are those of LogicExpr,
+/// which gives its meaning, with three differences: a conjunction or
+/// disjunction has any number of operands, a truth constant is True or
+/// False (never BoolLit), and a quantifier may bind several variables and
+/// carry alternative trigger sets.
 class Term : public llvm::FoldingSetNode {
 public:
   LogicExpr::Kind kind() const { return K; }
@@ -81,12 +83,14 @@ private:
   QuantifierWeight Weight = QuantifierWeight::User;
 };
 
-/// Owns and uniques terms. Not thread-safe: one context per verified
-/// function, as each function is verified as its own task.
+/// Owns and uniques terms. Not thread-safe, lower included: a context is
+/// used by one thread at a time, so the queries of a function that run as
+/// tasks of their own are lowered before they are handed out.
 class TermContext {
 public:
-  /// Without \p Normalise every constructor builds the term as written;
-  /// tests compare the two.
+  /// Without \p Normalise no rewrite is applied; tests compare the two. A
+  /// literal still has one spelling and a connective of no or one operand
+  /// is still the constant or the operand.
   explicit TermContext(bool Normalise = true);
   TermContext(const TermContext &) = delete;
   TermContext &operator=(const TermContext &) = delete;
@@ -121,18 +125,22 @@ public:
                      llvm::ArrayRef<llvm::ArrayRef<TermRef>> Triggers = {},
                      QuantifierWeight Weight = QuantifierWeight::User);
 
-  /// The term \p Expr denotes. Its source locations and premise labels are
-  /// not part of a term.
+  /// The term a validated \p Expr denotes. Its source locations and premise
+  /// labels are not part of a term, and a quantified variable takes the
+  /// sort its body uses it at.
   TermRef import(const LogicExpr *Expr);
   /// \p T as a LogicExpr whose shared subterms are shared nodes. A
-  /// quantifier over several variables becomes nested ones, and only its
-  /// first trigger set is kept, until the adapters take both.
+  /// quantifier over several variables becomes nested ones without
+  /// triggers, and one over a single variable keeps its first trigger set,
+  /// until the adapters take both.
   std::unique_ptr<LogicExpr> lower(TermRef T);
 
   unsigned size() const { return NextId; }
   llvm::StringRef intern(llvm::StringRef Text) { return Strings.save(Text); }
 
 private:
+  TermRef import(const LogicExpr *Expr,
+                 llvm::DenseMap<const LogicExpr *, TermRef> &Imported);
   TermRef unique(Term &Proto);
   TermRef raw(LogicExpr::Kind K, const LogicSort &Sort,
               llvm::ArrayRef<TermRef> Children);
@@ -150,7 +158,6 @@ private:
   unsigned NextId = 0;
   TermRef True = nullptr;
   TermRef False = nullptr;
-  llvm::DenseMap<const LogicExpr *, TermRef> Imported;
   llvm::DenseMap<TermRef, LogicExprRef> Lowered;
 };
 
