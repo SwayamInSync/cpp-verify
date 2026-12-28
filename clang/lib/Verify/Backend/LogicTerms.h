@@ -20,6 +20,12 @@ uint64_t logicTreeNodesUpTo(const LogicExpr *Expr, uint64_t Limit);
 /// they take in memory.
 uint64_t logicDistinctNodes(llvm::ArrayRef<const LogicExpr *> Roots);
 bool logicEqual(const LogicExpr *Left, const LogicExpr *Right);
+/// For a premise `!(name == value) || rest` that defines a named path
+/// condition (the passivizer names a condition once and refers to the name
+/// under it), the equation; otherwise null. The name is new and its value
+/// does not mention it, so an adapter may read the name as its value and
+/// the equation as true, which keeps the name out of models.
+const LogicExpr *logicPathDefinition(const LogicExpr *Premise);
 /// A string equal for structurally equal terms.
 std::string logicKey(const LogicExpr *Expr);
 std::unique_ptr<LogicExpr> logicNot(std::unique_ptr<LogicExpr> Expr);
