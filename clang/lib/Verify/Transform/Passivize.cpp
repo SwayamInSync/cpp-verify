@@ -4696,6 +4696,24 @@ class PassivizerImpl {
     P.Stmts.push_back(std::move(PS));
   }
 
+  /// Gives a path condition a name, defined once, so that what lies under it
+  /// refers to the name instead of repeating the condition: a program then
+  /// grows with its statements and not with how deeply they nest.
+  void namePath(PassiveProgram &P, std::unique_ptr<VExpr> &Path,
+                SourceLocation Loc) {
+    if (Path->K == VExpr::Var || Path->K == VExpr::Literal)
+      return;
+    auto Name =
+        std::make_unique<VVarExpr>(bump("__path"), VType::makeBool(), Loc);
+    auto Definition = std::make_unique<PassiveStmt>();
+    Definition->K = PassiveStmt::Assume;
+    Definition->Defines = Name->Name;
+    Definition->TraceEventCount = TraceEvents.size();
+    Definition->Cond = std::move(Path);
+    P.Stmts.push_back(std::move(Definition));
+    Path = std::move(Name);
+  }
+
   static bool isDefinedness(ProofObligationKind Kind) {
     switch (Kind) {
     case ProofObligationKind::Overflow:
@@ -7180,6 +7198,8 @@ public:
           makeAnd(cloneVExpr(Active.get()), cloneVExpr(Cond.get()), I.Loc);
       auto ElseActive = makeAnd(cloneVExpr(Active.get()),
                                 makeNot(cloneVExpr(Cond.get()), I.Loc), I.Loc);
+      namePath(P, ThenActive, I.Loc);
+      namePath(P, ElseActive, I.Loc);
       const PassiveTraceKind TraceKind =
           I.IsLoopUnroll ? PassiveTraceKind::Loop : PassiveTraceKind::Branch;
       const std::string ThenMessage =
@@ -7248,6 +7268,7 @@ public:
         Active = std::move(ThenActive);
       else
         Active = makeOr(std::move(ThenActive), std::move(ElseActive), I.Loc);
+      namePath(P, Active, I.Loc);
       break;
     }
     case VStmt::Return: {
@@ -7421,6 +7442,7 @@ public:
           std::make_unique<VVarExpr>(ChoiceName, VType::makeBool(), W.Loc);
       auto IterationActive =
           makeAnd(cloneVExpr(Active.get()), cloneVExpr(Choice.get()), W.Loc);
+      namePath(P, IterationActive, W.Loc);
       auto HeadCond = cloneExpr(W.Cond.get(), HeadCtx);
       std::vector<PassiveTraceValue> IterationValues;
       IterationValues.push_back({"condition", cloneVExpr(HeadCond.get())});
@@ -7522,6 +7544,8 @@ public:
       if (!Returns.empty())
         Active = makeAnd(std::move(Active), makeNot(std::move(Returned), W.Loc),
                          W.Loc);
+      if (!Returns.empty())
+        namePath(P, Active, W.Loc);
       // After the exit assumption, the path that continues after the loop.
       emitTrace(PassiveTraceKind::Loop, "exit", Active.get(), W.Loc);
       break;
