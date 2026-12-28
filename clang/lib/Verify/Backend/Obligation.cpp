@@ -2037,9 +2037,9 @@ public:
       return N;
     }
     case VExpr::Var: {
-      auto N = std::make_unique<VCExpr>(VCExpr::Var);
       const auto *Variable = static_cast<const VVarExpr *>(E);
       const std::string &Name = Variable->Name;
+      auto N = std::make_unique<VCExpr>(VCExpr::Var);
       auto Bound = BoundVars.find(Name);
       N->Name = Bound == BoundVars.end() ? Name : Bound->second;
       N->Loc = E->Loc;
@@ -2513,6 +2513,20 @@ public:
     for (const auto &Stmt : P.Stmts) {
       if (!Stmt) {
         fail("null passive statement in obligation lowering");
+        continue;
+      }
+      // A definition is the fact that the name has its value.
+      if (!Stmt->Defines.empty()) {
+        auto Name = std::make_unique<VCExpr>(VCExpr::Var);
+        Name->Name = Stmt->Defines;
+        setBoolSort(*Name);
+        auto Equation = std::make_unique<VCExpr>(VCExpr::Eq);
+        setBoolSort(*Equation);
+        Equation->Children.push_back(std::move(Name));
+        Equation->Children.push_back(fromVExpr(Stmt->Cond.get()));
+        Stmts.push_back({PassiveStmt::Assume, ObligationKind::Assertion,
+                         Stmt->TraceEventCount, std::move(Equation), "",
+                         false, "path", {}, {}});
         continue;
       }
       Stmts.push_back({Stmt->K, obligationKind(Stmt->ProofKind),
