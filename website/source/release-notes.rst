@@ -110,6 +110,24 @@ word about the construct. The reason stays, since a larger ``--timeout`` may
 settle the question, and the message now ends with the obligation's note,
 which names the construct.
 
+Performance
+~~~~~~~~~~~
+
+**Branches that may return.** A branch that may return leaves two ways to
+reach what follows it, and the verifier wrote the condition of each way out
+in front of every later statement, so a function's size doubled with every
+such branch. A function of 14 lines of the form
+``if (a > i) { if (b == i) return i; }`` took 20 s and 10.9 GB and was then
+rejected as too large, and one of 40 lines gave no answer. Each condition
+is now named once where it is formed, and what lies under it refers to the
+name: the 14 lines verify in 0.5 s within 70 MB, 40 lines in 0.9 s, and 200
+lines in 4 s within 110 MB. A wrong postcondition on them fails with its
+counterexample in under a second. Verdicts and counterexamples are the same;
+a solver reads a name as its value, so no model has to choose one for it. A
+condition directly under a function's entry is not named, so a function
+without nested branches lowers, and exports to Lean, as before; deeper ones
+have one hypothesis ``h_path_N`` per name in their Lean goals.
+
 0.2.0
 -----
 
