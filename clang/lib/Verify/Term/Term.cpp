@@ -5,7 +5,7 @@
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
-#include <cassert>
+#include "llvm/Support/ErrorHandling.h"
 
 using namespace clang;
 using namespace clang::verify;
@@ -88,8 +88,27 @@ TermRef TermContext::raw(LogicExpr::Kind K, const LogicSort &Sort,
   return unique(Proto);
 }
 
+/// A term that cannot be built is a bug in its producer: stop, in every
+/// build, so that no later stage gives it a meaning.
+[[noreturn]] static void malformed(const char *What) {
+  llvm::report_fatal_error(llvm::Twine("malformed term: ") + What);
+}
+
+static bool isBool(TermRef T) { return T->sort().Kind == LogicSortKind::Bool; }
+
+static bool isNumeric(const LogicSort &Sort) {
+  return Sort.Kind == LogicSortKind::MathematicalInteger ||
+         Sort.Kind == LogicSortKind::BitVector ||
+         Sort.Kind == LogicSortKind::Pointer;
+}
+
+/// Literals longer than this are not folded: the result of an operation
+/// then fits the numerals a module may hold (MaxLogicIntegerBitWidth bits
+/// are under 1300 digits).
+static constexpr unsigned MaxFoldedBits = MaxLogicIntegerBitWidth;
+
 /// An optional '-' and at least one digit.
-[[maybe_unused]] static bool isDecimal(llvm::StringRef Text) {
+static bool isDecimal(llvm::StringRef Text) {
   Text.consume_front("-");
   return !Text.empty() &&
          Text.find_first_not_of("0123456789") == llvm::StringRef::npos;
@@ -107,7 +126,8 @@ static std::string printDecimal(const llvm::APInt &Value) {
 }
 
 TermRef TermContext::literal(llvm::StringRef Decimal, const LogicSort &Sort) {
-  assert(isDecimal(Decimal) && "literal is not a decimal number");
+  if (!isDecimal(Decimal))
+    malformed("a literal is not a decimal number");
   // One spelling per value: no leading zeros and no negative zero.
   std::string Canonical = printDecimal(parseDecimal(Decimal));
   Term Proto;
@@ -130,12 +150,12 @@ TermRef TermContext::variable(llvm::StringRef Name, const LogicSort &Sort) {
 }
 
 TermRef TermContext::notTerm(TermRef Operand) {
-  if (Normalise) {
+  if (Normalise && isBool(Operand)) {
     if (Operand->isTrue())
       return False;
     if (Operand->isFalse())
       return True;
-    if (Operand->kind() == LogicExpr::Not)
+    if (Operand->kind() == LogicExpr::Not && isBool(Operand->child(0)))
       return Operand->child(0);
   }
   return raw(LogicExpr::Not, LogicSort::boolSort(), {Operand});
@@ -146,10 +166,12 @@ TermRef TermContext::connective(LogicExpr::Kind K,
   const bool IsAnd = K == LogicExpr::And;
   TermRef Neutral = IsAnd ? True : False;
   TermRef Absorbing = IsAnd ? False : True;
-  if (!Normalise) {
+  // An operand that is not a truth value makes the term ill-sorted: it is
+  // kept as written for the validator to reject.
+  if (!Normalise || !llvm::all_of(Operands, isBool)) {
     if (Operands.empty())
       return Neutral;
-    if (Operands.size() == 1)
+    if (Operands.size() == 1 && isBool(Operands.front()))
       return Operands.front();
     return raw(K, LogicSort::boolSort(), Operands);
   }
@@ -213,12 +235,15 @@ static bool isMathLiteral(TermRef T) {
 TermRef TermContext::comparison(LogicExpr::Kind K, TermRef Left,
                                 TermRef Right) {
   if (Normalise) {
-    // A term has one value, so it equals itself in every sort.
-    if (Left == Right)
+    // A term has one value, so it equals itself in every sort, and is
+    // neither below nor above itself in the ordered ones.
+    if (Left == Right && (K == LogicExpr::Eq || K == LogicExpr::Ne ||
+                          isNumeric(Left->sort())))
       return boolean(K == LogicExpr::Eq || K == LogicExpr::Le ||
                      K == LogicExpr::Ge);
     // Machine literals are left to the adapters, which own their ranges.
     if (isMathLiteral(Left) && isMathLiteral(Right)) {
+      // The text of a literal is canonical, so comparing needs no bound.
       llvm::APInt L = parseDecimal(Left->text());
       llvm::APInt R = parseDecimal(Right->text());
       unsigned Bits = std::max(L.getBitWidth(), R.getBitWidth());
@@ -257,12 +282,15 @@ TermRef TermContext::arithmetic(LogicExpr::Kind K, const LogicSort &Sort,
   auto Is = [&](TermRef T) { return sameSort(T->sort(), Sort); };
   if (K == LogicExpr::Neg) {
     TermRef X = Children[0];
-    if (Math && isMathLiteral(X))
-      return literal(printDecimal(-parseDecimal(X->text()).sext(
-                         parseDecimal(X->text()).getBitWidth() + 1)),
-                     Sort);
-    // Holds in the integers and modulo a power of two alike.
-    if (X->kind() == LogicExpr::Neg && Is(X->child(0)))
+    if (Math && isMathLiteral(X)) {
+      llvm::APInt Value = parseDecimal(X->text());
+      if (Value.getBitWidth() <= MaxFoldedBits)
+        return literal(printDecimal(-Value.sext(Value.getBitWidth() + 1)),
+                       Sort);
+    }
+    // Holds in the integers and modulo a power of two alike, where each
+    // negation keeps the sort.
+    if (X->kind() == LogicExpr::Neg && Is(X) && Is(X->child(0)))
       return X->child(0);
     return raw(K, Sort, Children);
   }
@@ -273,12 +301,14 @@ TermRef TermContext::arithmetic(LogicExpr::Kind K, const LogicSort &Sort,
     unsigned Bits = K == LogicExpr::Mul
                         ? A.getBitWidth() + B.getBitWidth()
                         : std::max(A.getBitWidth(), B.getBitWidth()) + 1;
-    A = A.sext(Bits);
-    B = B.sext(Bits);
-    return literal(printDecimal(K == LogicExpr::Add   ? A + B
-                                : K == LogicExpr::Sub ? A - B
-                                                      : A * B),
-                   Sort);
+    if (Bits <= MaxFoldedBits) {
+      A = A.sext(Bits);
+      B = B.sext(Bits);
+      return literal(printDecimal(K == LogicExpr::Add   ? A + B
+                                  : K == LogicExpr::Sub ? A - B
+                                                        : A * B),
+                     Sort);
+    }
   }
   // The identities below hold in the integers and modulo a power of two. A
   // one-bit signed sort has no literal 1.
@@ -311,8 +341,52 @@ TermRef TermContext::arithmetic(LogicExpr::Kind K, const LogicSort &Sort,
   return raw(K, Sort, Children);
 }
 
+/// The operand count of a kind built by make; zero for the others.
+static unsigned fixedArity(LogicExpr::Kind K) {
+  switch (K) {
+  case LogicExpr::Not:
+  case LogicExpr::Neg:
+  case LogicExpr::BitNot:
+  case LogicExpr::ValidPtr:
+  case LogicExpr::IntToBv:
+  case LogicExpr::BvToInt:
+  case LogicExpr::BvResize:
+    return 1;
+  case LogicExpr::Eq:
+  case LogicExpr::Ne:
+  case LogicExpr::Lt:
+  case LogicExpr::Le:
+  case LogicExpr::Gt:
+  case LogicExpr::Ge:
+  case LogicExpr::Add:
+  case LogicExpr::Sub:
+  case LogicExpr::Mul:
+  case LogicExpr::Div:
+  case LogicExpr::Rem:
+  case LogicExpr::BitAnd:
+  case LogicExpr::BitOr:
+  case LogicExpr::BitXor:
+  case LogicExpr::Shl:
+  case LogicExpr::Shr:
+  case LogicExpr::Select:
+    return 2;
+  case LogicExpr::Ite:
+  case LogicExpr::Store:
+    return 3;
+  default:
+    return 0;
+  }
+}
+
 TermRef TermContext::make(LogicExpr::Kind K, const LogicSort &Sort,
                           llvm::ArrayRef<TermRef> Children) {
+  for (TermRef Child : Children)
+    if (!Child)
+      malformed("a null operand");
+  if (unsigned Arity = fixedArity(K); Arity != 0 && Children.size() != Arity)
+    malformed("an unexpected operand count");
+  if ((K == LogicExpr::True || K == LogicExpr::False) && !Children.empty())
+    malformed("an unexpected operand count");
   switch (K) {
   case LogicExpr::True:
     return True;
@@ -325,7 +399,7 @@ TermRef TermContext::make(LogicExpr::Kind K, const LogicSort &Sort,
     return connective(K, Children);
   case LogicExpr::Ite: {
     TermRef C = Children[0], Then = Children[1], Else = Children[2];
-    if (Normalise) {
+    if (Normalise && isBool(C)) {
       if (C->isTrue() && sameSort(Then->sort(), Sort))
         return Then;
       if (C->isFalse() && sameSort(Else->sort(), Sort))
@@ -361,8 +435,7 @@ TermRef TermContext::make(LogicExpr::Kind K, const LogicSort &Sort,
   case LogicExpr::NoOverflow:
   case LogicExpr::SpecCall:
   case LogicExpr::Collection:
-    assert(false && "this kind has a constructor of its own");
-    return nullptr;
+    malformed("this kind has a constructor of its own");
   default:
     return raw(K, Sort, Children);
   }
@@ -403,14 +476,17 @@ TermRef TermContext::quantifier(LogicExpr::Kind K,
                                 llvm::ArrayRef<TermRef> Children,
                                 llvm::ArrayRef<llvm::ArrayRef<TermRef>> Triggers,
                                 QuantifierWeight Weight) {
-  assert((K == LogicExpr::Forall || K == LogicExpr::Exists) &&
-         !Binders.empty() &&
-         (Children.size() == 1 ||
-          (Children.size() == 3 && Binders.size() == 1)) &&
-         "malformed quantifier");
+  if ((K != LogicExpr::Forall && K != LogicExpr::Exists) || Binders.empty() ||
+      !(Children.size() == 1 ||
+        (Children.size() == 3 && Binders.size() == 1)))
+    malformed("a quantifier");
+  for (TermRef Child : Children)
+    if (!Child)
+      malformed("a null operand");
   if (Normalise) {
-    // The integers are not empty, and no range makes a false body true or a
-    // true body false.
+    // Every instance of a true body is true, and no instance of a false
+    // body is. (An empty range makes the other two cases differ: a false
+    // body is then true of all of nothing.)
     TermRef Body = Children.back();
     if (K == LogicExpr::Forall && Body->isTrue())
       return True;
@@ -447,11 +523,43 @@ static bool binderSort(const LogicExpr *Expr, llvm::StringRef Name,
 }
 
 TermRef TermContext::import(const LogicExpr *Expr) {
+  // The memo lives for this call: the nodes it names are alive throughout,
+  // which a memo kept by address across calls could not know.
+  llvm::DenseMap<const LogicExpr *, TermRef> Memo;
+  return import(Expr, Memo);
+}
+
+TermRef TermContext::import(const LogicExpr *Expr,
+                            llvm::DenseMap<const LogicExpr *, TermRef> &Imported) {
+  if (!Expr)
+    malformed("a null expression");
   if (auto It = Imported.find(Expr); It != Imported.end())
     return It->second;
+  // A goal is a long chain `!A1 || (!A2 || ...)`: its operands are gathered
+  // along the chain and the connective built once, where building one per
+  // link would copy the operands gathered so far each time.
+  if (Expr->K == LogicExpr::And || Expr->K == LogicExpr::Or) {
+    llvm::SmallVector<TermRef, 16> Operands;
+    const LogicExpr *Link = Expr;
+    while (true) {
+      if (Link->Children.size() != 2 || !Link->Children[0] ||
+          !Link->Children[1])
+        malformed("an unexpected operand count");
+      Operands.push_back(import(Link->Children[0].get(), Imported));
+      const LogicExpr *Rest = Link->Children[1].get();
+      if (Rest->K != Expr->K || Imported.count(Rest)) {
+        Operands.push_back(import(Rest, Imported));
+        break;
+      }
+      Link = Rest;
+    }
+    TermRef Chain = connective(Expr->K, Operands);
+    Imported[Expr] = Chain;
+    return Chain;
+  }
   llvm::SmallVector<TermRef, 4> Children;
   for (const LogicExprRef &Child : Expr->Children)
-    Children.push_back(import(Child.get()));
+    Children.push_back(import(Child.get(), Imported));
   TermRef Result = nullptr;
   switch (Expr->K) {
   case LogicExpr::BoolLit:
@@ -474,12 +582,14 @@ TermRef TermContext::import(const LogicExpr *Expr) {
     break;
   case LogicExpr::Forall:
   case LogicExpr::Exists: {
+    if (Expr->Children.empty() || !Expr->Children.back())
+      malformed("a quantifier");
     LogicSort Sort = LogicSort::mathematicalInteger();
     llvm::SmallPtrSet<const LogicExpr *, 16> Visited;
     binderSort(Expr->Children.back().get(), Expr->Binder, Sort, Visited);
     llvm::SmallVector<TermRef, 2> Patterns;
     for (const LogicExprRef &Pattern : Expr->Patterns)
-      Patterns.push_back(import(Pattern.get()));
+      Patterns.push_back(import(Pattern.get(), Imported));
     llvm::ArrayRef<TermRef> Set = Patterns;
     Result = quantifier(Expr->K, TermBinder{Expr->Binder, Sort}, Children,
                         Patterns.empty()
@@ -546,9 +656,16 @@ std::unique_ptr<LogicExpr> TermContext::lowerNode(TermRef T) {
   Inner->Binder = Binders.back().Name.str();
   for (TermRef Child : T->children())
     Inner->Children.push_back(lowerShared(Child));
-  if (!T->triggers().empty())
-    for (TermRef Pattern : T->triggers().front())
-      Inner->Patterns.push_back(lowerShared(Pattern));
+  // A pattern over several variables fits no single quantifier of the nest
+  // (given to the innermost, it kept the solver from using the fact at
+  // all), so a nest carries none and the solver chooses.
+  if (Binders.size() == 1)
+    for (llvm::ArrayRef<TermRef> Set : T->triggers())
+      if (!Set.empty()) {
+        for (TermRef Pattern : Set)
+          Inner->Patterns.push_back(lowerShared(Pattern));
+        break;
+      }
   for (size_t I = Binders.size() - 1; I-- > 0;) {
     auto Outer = std::make_unique<LogicExpr>(T->kind());
     Outer->Sort = T->sort();
