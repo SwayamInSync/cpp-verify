@@ -1150,6 +1150,23 @@ simplifyObligationModule(ObligationModule Module,
 
 uint64_t logicNodeCount(const LogicExpr *Expr) { return countNodes(Expr); }
 
+const LogicExpr *logicPathDefinition(const LogicExpr *Premise) {
+  if (!Premise || Premise->K != LogicExpr::Or || Premise->Premise != "path" ||
+      Premise->Children.size() != 2 || !Premise->Children[0])
+    return nullptr;
+  const LogicExpr *Fact = Premise->Children[0].get();
+  if (Fact->K != LogicExpr::Not || Fact->Children.size() != 1 ||
+      !Fact->Children[0])
+    return nullptr;
+  Fact = Fact->Children[0].get();
+  if (Fact->K != LogicExpr::Eq || Fact->Children.size() != 2 ||
+      !Fact->Children[0] || !Fact->Children[1] ||
+      Fact->Children[0]->K != LogicExpr::Var ||
+      Fact->Children[0]->Sort.Kind != LogicSortKind::Bool)
+    return nullptr;
+  return Fact;
+}
+
 bool logicEqual(const LogicExpr *Left, const LogicExpr *Right) {
   return equalLogicExpr(Left, Right);
 }
